@@ -116,10 +116,33 @@ account on their own device, and nothing from Google is saved in the shared fami
 9. On the **Family** tab, tick which calendars to show and say whose each one is, so the colours and
    person filter work.
 
-**Good to know:** Google's read-only access from a web page lasts about an hour at a time. When it runs
-out, the app shows a **Refresh Google** button; one tap brings it back. Your own family events, to-dos
-and reminders are never affected. Keeping Google connected all day on the wall tablet without a tap is a
-planned improvement.
+### 5b. Keep Google connected (recommended)
+
+Without this, Google's read-only access lasts about an hour and you have to press **Connect Google**
+again. With it, you connect once per family login and it stays connected on every device where you're
+signed in, including the wall tablet.
+
+1. **Google Cloud → Google Auth Platform → Clients →** your web client:
+   - Under **Authorised redirect URIs** press **Add URI** and add your app address with a slash at the
+     end, e.g. `https://family-hub-xyz.vercel.app/`. Press **Save**.
+   - Under **Client secrets** press **Add secret** (or copy the existing one). Copy it somewhere safe for step 3.
+     Keep this private: never paste it into the app's code or a chat.
+2. **Google Auth Platform → Audience:** press **Publish app** and confirm, so the status says
+   **In production**. Don't submit for verification. This stops Google from ending sign-ins after 7 days;
+   you'll still see the "Google hasn't verified this app" screen when connecting, which is fine.
+3. **Supabase → SQL Editor → New query:** paste [`supabase/google_tokens.sql`](supabase/google_tokens.sql)
+   and press **Run**. Then open **Project Settings → API Keys** and copy the **service_role** key
+   (on newer projects, the **secret** key, starting `sb_secret_`). Keep this private too.
+4. **Vercel → Settings → Environment Variables:** add these two, ticked for **Production**. These two
+   *should* be marked **Sensitive**:
+   - `GOOGLE_CLIENT_SECRET` = the client secret from step 1
+   - `SUPABASE_SERVICE_ROLE_KEY` = the key from step 3
+
+   Then **Deployments → newest Production → ⋯ → Redeploy**.
+5. Open the app, sign in, and press **Connect Google** once. It takes you to Google's page and back.
+
+The saved Google sign-in is kept on the server, tied to your Family Hub login, and can only read.
+**Disconnect Google** on the Family tab removes it and tells Google to revoke it.
 
 ---
 

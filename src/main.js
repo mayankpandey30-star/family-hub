@@ -61,6 +61,7 @@ async function openHousehold(hh) {
   if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x }));
   Object.assign(S, await store.loadItems(hh.id));
   S.mode = 'db'; banner(''); render();
+  startGoogle();
   stopWatching();
   unwatchHH = store.watchHousehold(hh.id, scheduleReload);
   pollT = setInterval(scheduleReload, 120000); // safety net if the live connection drops
@@ -98,7 +99,7 @@ let tt; function toast(msg, undo) { $('toastMsg').textContent = msg; const u = $
 // g.state: off (not set up) | idle (not connected) | loading | ok | expired | err
 const MAILQ_DEF = 'newer_than:14d -category:promotions -category:social (school OR appointment OR booking OR reminder OR invitation OR confirmed OR dentist OR doctor OR club OR party OR "parents evening")';
 S.mailQ = MAILQ_DEF; try { S.mailQ = localStorage.getItem('fh-mailq') || MAILQ_DEF; } catch (e) {}
-S.g = { state: !G.configured() ? 'off' : G.hasToken() ? 'loading' : G.wasConnected() ? 'expired' : 'idle', msg: '' };
+S.g = { state: !G.configured() ? 'off' : G.serverMode() || G.hasToken() ? 'loading' : G.wasConnected() ? 'expired' : 'idle', msg: '' };
 S.mail = { items: null, at: 0 };
 S.cal = { cals: null, ev: {}, at: 0 };
 S.calSel = null; S.calMap = {};
@@ -108,7 +109,7 @@ function saveCalPrefs() { try { localStorage.setItem('fh-calsel', JSON.stringify
 function selectedCals() { const c = S.cal.cals || []; if (Array.isArray(S.calSel)) return c.filter((x) => S.calSel.includes(x.id)); return c.filter((x) => x.primary || /family/i.test(x.summary || '')); }
 function weekStart(off) { const n = new Date(), b = new Date(n.getFullYear(), n.getMonth(), n.getDate()); return addDays(b, -((b.getDay() + 6) % 7) + off * 7); }
 function wantRange() { const a = weekStart(Math.min(0, S.weekOff)); const b = addDays(weekStart(Math.max(0, S.weekOff)), 7); if (calRange && a >= calRange[0] && b <= calRange[1]) return calRange; return [addDays(a, -7), addDays(b, 35)]; }
-function gFail(e) { S.g = { state: G.isExpired(e) ? 'expired' : 'err', msg: G.isExpired(e) ? '' : errText(e) }; render(); }
+function gFail(e) { S.g = { state: G.isExpired(e) ? (G.serverMode() ? 'idle' : 'expired') : 'err', msg: G.isExpired(e) ? '' : errText(e) }; render(); }
 function parseEvents(list, cal) {
   const out = [];
   for (const e of list || []) {
@@ -129,25 +130,37 @@ async function loadCalEvents() {
 async function loadMail() { S.mail = { items: await G.searchMail(S.mailQ), at: Date.now() }; }
 async function refreshGoogle() {
   if (!G.configured() || gBusy) return;
-  if (!G.hasToken()) { if (G.wasConnected() && S.g.state !== 'idle') { S.g = { state: 'expired' }; render(); } return; }
+  if (G.serverMode() && S.mode !== 'db') return; // wait until signed in to Family Hub
   gBusy = true;
   try {
+    if (!(await G.ready())) {
+      const st = G.serverMode() ? 'idle' : G.wasConnected() ? 'expired' : 'idle';
+      if (S.g.state !== st) { S.g = { state: st, msg: S.g.msg || '' }; render(); }
+      return;
+    }
     if (!S.cal.cals) S.cal.cals = await G.listCalendars();
     await Promise.all([loadCalEvents(), loadMail()]);
     S.g = { state: 'ok' }; render();
+    clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
   } catch (e) { gFail(e); } finally { gBusy = false; }
-  clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
+}
+// Signed in: finish a Google connection that has just come back from Google's page, then load.
+async function startGoogle() {
+  if (!G.configured()) return;
+  try { if (await G.finishRedirect()) { S.cal.cals = null; toast('Google connected. It will stay connected for this login.'); } }
+  catch (e) { S.g = { state: 'idle', msg: errText(e) }; render(); }
+  refreshGoogle();
 }
 async function connectGoogle() {
   try { await G.connect(); S.g = { state: 'loading' }; S.cal.cals = null; render(); refreshGoogle(); }
   catch (e) { S.g = { state: G.wasConnected() ? 'expired' : 'idle', msg: errText(e) }; render(); }
 }
-function disconnectGoogle() { G.disconnect(); clearInterval(gTimer); S.g = { state: 'idle' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render(); }
+function disconnectGoogle() { G.disconnect().catch((e) => toast('Couldn’t fully disconnect Google: ' + errText(e))); clearInterval(gTimer); S.g = { state: 'idle' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render(); }
 function gEventsOn(d) { const k = ymd(d); const out = [], seen = new Set(); for (const c of selectedCals()) for (const e of (S.cal.ev[c.id] || [])) if (e.date === k && !seen.has(e.gid)) { seen.add(e.gid); const w = S.calMap[c.id]; const ev = { ...e, who: w && w !== 'all' ? [w] : [] }; if (forWho(ev)) out.push(ev); } return out; }
 function gPrompt(what) {
   const g = S.g;
   if (g.state === 'off') return '<p class="note">Google ' + what + ' isn’t set up for this app yet. SETUP.md, step 5, explains how.</p>';
-  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads, and only on this device. <button class="btn small ghost" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads.' + (G.serverMode() ? ' Connect once and it stays connected for your login on every device.' : ' Only on this device.') + ' <button class="btn small ghost" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'expired') return '<p class="note">Google needs a quick tap to keep showing your ' + what + '. <button class="btn small ghost" data-gconnect="1">Refresh Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'err') return '<p class="note">Couldn’t load Google ' + what + ' just now: ' + esc(g.msg) + ' <button class="btn small ghost" data-gretry="1">Try again</button></p>';
   return '';

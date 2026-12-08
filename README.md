@@ -27,7 +27,9 @@ src/store.js          Supabase (shared) or this-browser-only storage
 src/google.js         read-only Google Calendar and Gmail
 src/style.css         the wall-planner look
 public/               app manifest, offline service worker, icons
+api/google/           server functions that keep a lasting read-only Google sign-in per login
 supabase/schema.sql   database tables and access rules (run once in Supabase)
+supabase/google_tokens.sql  private table for those Google sign-ins
 ```
 
 Without Supabase settings the app runs in try-it-out mode, saving to the current browser only.
