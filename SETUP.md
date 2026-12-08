@@ -109,7 +109,7 @@ account on their own device, and nothing from Google is saved in the shared fami
      (no slash at the end).
    - Press **Create** and copy the **Client ID** (ends in `.apps.googleusercontent.com`).
      You don't need the client secret.
-7. In Vercel, add one more environment variable, `VITE_GOOGLE_CLIENT_ID` = that Client ID, then **Redeploy** (see step 2).
+7. Put the Client ID in the app: it is already set in `src/google.js` for this family. For a different Google project, add a Vercel environment variable `VITE_GOOGLE_CLIENT_ID` = that Client ID, then **Redeploy** (see step 2).
 8. Open the app, press **Connect Google** on the Today page, and pick your account. Google will warn
    that the app **isn't verified**: that's expected for a private family app. Choose **Continue**, and
    allow the read-only access it lists.
