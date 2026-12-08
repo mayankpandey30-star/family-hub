@@ -1,6 +1,7 @@
-// Google Calendar and Gmail, READ ONLY.
-// Each person connects their own Google account on their own device. The app asks Google only for
-// read-only permission (calendar.readonly, gmail.readonly), so it cannot change, send or delete anything.
+// Google Calendar and Gmail.
+// Each person connects their own Google account on their own device. Gmail is READ ONLY (gmail.readonly).
+// Calendar is read, plus adding new events (calendar.events), which the app only does when the person
+// ticks "Also add to Google Calendar" on an event. It never edits or deletes Google events.
 // Nothing from Google is stored in the shared family data; it stays in this browser.
 
 // A Google OAuth client ID is public (it appears in every sign-in page), so it can live in the code.
@@ -9,9 +10,11 @@ const DEFAULT_CLIENT_ID = '192840187400-333ehmekf9kqluj5vulm06f87ikp5n25.apps.go
 export const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || DEFAULT_CLIENT_ID;
 const SCOPES = [
   'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/gmail.readonly',
 ].join(' ');
 const TKEY = 'fh-gtoken';
+const WRITE_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
 let tokenClient = null;
 let token = null; // {access_token, exp}
@@ -32,6 +35,8 @@ function loadGis() {
 }
 
 // Must be called from a tap or click: Google opens a small window to ask.
+// True once this person has allowed the app to add events (older connections were read only).
+export const canWrite = () => !!(token && (token.scope || '').split(' ').includes(WRITE_SCOPE));
 export async function connect() {
   await loadGis();
   return new Promise((res, rej) => {
@@ -40,13 +45,13 @@ export async function connect() {
       scope: SCOPES,
       callback: (r) => {
         if (r.error) return rej(new Error(r.error_description || r.error));
-        token = { access_token: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 };
+        token = { access_token: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000, scope: String(r.scope || '') };
         try { localStorage.setItem(TKEY, JSON.stringify(token)); } catch (e) {}
         res();
       },
       error_callback: (e) => rej(new Error(e?.message || 'Google sign-in was closed.')),
     });
-    tokenClient.requestAccessToken({ prompt: wasConnected() ? '' : 'consent' });
+    tokenClient.requestAccessToken({ prompt: wasConnected() && canWrite() ? '' : 'consent' });
   });
 }
 
@@ -61,9 +66,9 @@ export function disconnect() {
 class Expired extends Error { constructor() { super('expired'); this.code = 'expired'; } }
 export const isExpired = (e) => e && e.code === 'expired';
 
-async function api(url) {
+async function api(url, opts = {}) {
   if (!hasToken()) throw new Expired();
-  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + token.access_token } });
+  const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token.access_token, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
   if (r.status === 401) { token.exp = 0; throw new Expired(); }
   if (!r.ok) {
     let msg = 'Google said ' + r.status;
@@ -76,12 +81,31 @@ async function api(url) {
 /* ---------- Calendar (read only) ---------- */
 export async function listCalendars() {
   const j = await api('https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=100');
-  return (j.items || []).map((c) => ({ id: String(c.id), summary: String(c.summaryOverride || c.summary || c.id), primary: !!c.primary }));
+  return (j.items || []).map((c) => ({ id: String(c.id), summary: String(c.summaryOverride || c.summary || c.id), primary: !!c.primary, canAdd: c.accessRole === 'owner' || c.accessRole === 'writer' }));
 }
 export async function listEvents(calId, from, to) {
   const q = new URLSearchParams({ timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
   const j = await api('https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(calId) + '/events?' + q);
   return j.items || [];
+}
+
+// Adds one new event. e = {title, date 'YYYY-MM-DD', time 'HH:MM' or '', end, repeat, until, notes}.
+export async function addEvent(calId, e) {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const nextDay = (d) => { const [y, m, dd] = d.split('-').map(Number); const x = new Date(y, m - 1, dd + 1); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+  let start, end;
+  if (e.time) {
+    let endT = e.end;
+    if (!endT || endT <= e.time) { const [h, m] = e.time.split(':').map(Number); const t = Math.min(h * 60 + m + 60, 23 * 60 + 59); endT = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); }
+    start = { dateTime: e.date + 'T' + e.time + ':00', timeZone: tz };
+    end = { dateTime: e.date + 'T' + endT + ':00', timeZone: tz };
+  } else { start = { date: e.date }; end = { date: nextDay(e.date) }; }
+  const rule = { daily: 'FREQ=DAILY', weekdays: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', weekly: 'FREQ=WEEKLY' }[e.repeat];
+  const body = { summary: e.title, start, end };
+  if (e.notes) body.description = e.notes;
+  if (rule) body.recurrence = ['RRULE:' + rule + (e.until ? ';UNTIL=' + e.until.replace(/-/g, '') + 'T235959Z' : '')];
+  const r = await api('https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(calId) + '/events', { method: 'POST', body: JSON.stringify(body) });
+  return { calId, id: String(r.id), link: String(r.htmlLink || '') };
 }
 
 /* ---------- Gmail (read only) ---------- */

@@ -84,10 +84,11 @@ This makes the "confirm your email" and "reset password" emails open your app.
 and in the tablet's own settings set auto-lock to **Never** and plug it in. The app refreshes the family
 data by itself.
 
-## 5. Google Calendar and Gmail (optional, read only)
+## 5. Google Calendar and Gmail (optional)
 
-The app asks Google only for **read-only** permission. It can see calendar events and email
-subjects, but it cannot create, change, send or delete anything. Each person connects their own Google
+Gmail is **read-only**: the app can see email subjects but cannot send, change or delete anything.
+For Calendar it can read events, and it adds a new event to Google only when you tick
+**Also add to Google Calendar** on that event. It never changes or deletes your Google events. Each person connects their own Google
 account on their own device, and nothing from Google is saved in the shared family data.
 
 1. Go to **console.cloud.google.com** and sign in with your Google account. Accept the terms if asked.
@@ -102,7 +103,7 @@ account on their own device, and nothing from Google is saved in the shared fami
 5. Still in Google Auth Platform:
    - **Audience → Test users → Add users**: add the Gmail address of each family member who will
      connect Google. Only these people can connect while the app is in "Testing", which is what we want.
-   - **Data Access → Add or remove scopes**: tick `.../auth/calendar.readonly` and `.../auth/gmail.readonly`, then **Update** and **Save**.
+   - **Data Access → Add or remove scopes**: tick `.../auth/calendar.readonly`, `.../auth/calendar.events` and `.../auth/gmail.readonly`, then **Update** and **Save**.
 6. **Clients → Create client**:
    - Application type: **Web application**, name `Family Hub web`.
    - **Authorised JavaScript origins → Add URI**: your Vercel address, e.g. `https://family-hub-xyz.vercel.app`
@@ -112,7 +113,7 @@ account on their own device, and nothing from Google is saved in the shared fami
 7. Put the Client ID in the app: it is already set in `src/google.js` for this family. For a different Google project, add a Vercel environment variable `VITE_GOOGLE_CLIENT_ID` = that Client ID, then **Redeploy** (see step 2).
 8. Open the app, press **Connect Google** on the Today page, and pick your account. Google will warn
    that the app **isn't verified**: that's expected for a private family app. Choose **Continue**, and
-   allow the read-only access it lists.
+   allow the access it lists.
 9. On the **Family** tab, tick which calendars to show and say whose each one is, so the colours and
    person filter work.
 
