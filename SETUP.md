@@ -67,8 +67,8 @@ This makes the "confirm your email" and "reset password" emails open your app.
 
 1. Open your app address and choose **Create an account**. Supabase emails a confirmation link;
    open it, then sign in.
-2. Choose **First one here? → Start our family**. You'll land on the **Family** tab: change the
-   placeholder names, pick a colour for each person and press **Save family**.
+2. Choose **First one here? → Start our family**. You'll land on the **Family** tab: check the
+   names (Mayank, Ania, Eli and Avi are already filled in), adjust the colours if you like and press **Save family**.
 3. The Family tab shows an **invite code**. Send the other grown-up the app link and the code. They create
    their own account, choose **Joining your family?** and type the code. Kids don't need logins to appear
    on the calendar; give an older child a login only if you'd like them to tick off their own to-dos.

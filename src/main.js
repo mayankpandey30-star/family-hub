@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as G from './google.js';
 
-const DEF_MEMBERS = [{ id: 'p1', name: 'Alex', color: '#2f6fde', role: 'Parent' }, { id: 'p2', name: 'Sam', color: '#d6336c', role: 'Parent' }, { id: 'p3', name: 'Maya', color: '#0f9b8e', role: 'Kid' }, { id: 'p4', name: 'Leo', color: '#e8780c', role: 'Kid' }];
+const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
 const COLS = store.COLS;
 // mode: loading | local (this device only) | auth (signed out) | setup (no family yet) | db (shared)
