@@ -101,7 +101,8 @@ S.mailQ = MAILQ_DEF; try { S.mailQ = localStorage.getItem('fh-mailq') || MAILQ_D
 S.g = { state: !G.configured() ? 'off' : G.hasToken() ? 'loading' : G.wasConnected() ? 'expired' : 'idle', msg: '' };
 S.mail = { items: null, at: 0 };
 S.cal = { cals: null, ev: {}, at: 0 };
-S.calSel = null; S.calMap = {};
+S.calSel = null; S.calMap = {}; S.calAdd = '';
+try { S.calAdd = localStorage.getItem('fh-caladd') || ''; } catch (e) {}
 try { S.calSel = JSON.parse(localStorage.getItem('fh-calsel') || 'null'); S.calMap = JSON.parse(localStorage.getItem('fh-calmap') || '{}') || {}; } catch (e) {}
 let calRange = null, gTimer = null, gBusy = false;
 function saveCalPrefs() { try { localStorage.setItem('fh-calsel', JSON.stringify(S.calSel)); localStorage.setItem('fh-calmap', JSON.stringify(S.calMap)); } catch (e) {} }
@@ -115,7 +116,7 @@ function parseEvents(list, cal) {
     if (e.status === 'cancelled') continue;
     if (Array.isArray(e.attendees) && e.attendees.some((a) => a && a.self && a.responseStatus === 'declined')) continue;
     const st = e.start || {}, en = e.end || {}; const link = String(e.htmlLink || '');
-    const base = { src: 'g', gid: String(e.id || uid()), title: String(e.summary || '(busy)'), notes: String(e.location || ''), cal: String(cal.summary || 'Google'), calId: cal.id, link: link.startsWith('https://') ? link : '' };
+    const base = { src: 'g', gid: String(e.id || uid()), title: String(e.summary || '(busy)'), notes: String(e.location || ''), cal: String(cal.summary || 'Google'), calId: cal.id, link: link.startsWith('https://') ? link : '', rid: String(e.recurringEventId || '') };
     if (st.dateTime) { const a = new Date(st.dateTime), b = en.dateTime ? new Date(en.dateTime) : null; if (isNaN(a)) continue; out.push({ ...base, date: ymd(a), time: pad(a.getHours()) + ':' + pad(a.getMinutes()), end: b && !isNaN(b) && ymd(b) === ymd(a) ? pad(b.getHours()) + ':' + pad(b.getMinutes()) : '' }); }
     else if (st.date) { let d = parse(st.date); const last = en.date ? addDays(parse(en.date), -1) : d; for (let i = 0; d <= last && i < 31; i++, d = addDays(d, 1)) out.push({ ...base, date: ymd(d), time: '', end: '' }); }
   }
@@ -143,11 +144,11 @@ async function connectGoogle() {
   catch (e) { S.g = { state: G.wasConnected() ? 'expired' : 'idle', msg: errText(e) }; render(); }
 }
 function disconnectGoogle() { G.disconnect(); clearInterval(gTimer); S.g = { state: 'idle' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render(); }
-function gEventsOn(d) { const k = ymd(d); const out = [], seen = new Set(); for (const c of selectedCals()) for (const e of (S.cal.ev[c.id] || [])) if (e.date === k && !seen.has(e.gid)) { seen.add(e.gid); const w = S.calMap[c.id]; const ev = { ...e, who: w && w !== 'all' ? [w] : [] }; if (forWho(ev)) out.push(ev); } return out; }
+function gEventsOn(d) { const k = ymd(d); const out = [], seen = new Set(S.events.map((e) => e.gcal && e.gcal.id).filter(Boolean)); for (const c of selectedCals()) for (const e of (S.cal.ev[c.id] || [])) if (e.date === k && !seen.has(e.gid) && !seen.has(e.rid)) { seen.add(e.gid); const w = S.calMap[c.id]; const ev = { ...e, who: w && w !== 'all' ? [w] : [] }; if (forWho(ev)) out.push(ev); } return out; }
 function gPrompt(what) {
   const g = S.g;
   if (g.state === 'off') return '<p class="note">Google ' + what + ' isn’t set up for this app yet. SETUP.md, step 5, explains how.</p>';
-  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads, and only on this device. <button class="btn small" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads, unless you tick “Also add to Google Calendar” on an event. Only on this device. <button class="btn small" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'expired') return '<p class="note">Google needs a quick tap to keep showing your ' + what + '. <button class="btn small" data-gconnect="1">Refresh Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'err') return '<p class="note">Couldn’t load Google ' + what + ' just now: ' + esc(g.msg) + ' <button class="btn small ghost" data-gretry="1">Try again</button></p>';
   return '';
@@ -164,6 +165,19 @@ function mailHTML() {
   }
   if (S.g.state !== 'off') h += '<details><summary class="note" style="cursor:pointer;min-height:32px">Change what to look for</summary><form id="mailForm"><input name="q" value="' + esc(S.mailQ) + '" aria-label="Gmail search"><div class="acts" style="justify-content:flex-start"><button class="btn small">Save</button><button type="button" class="btn small ghost" data-mailreset="1">Reset</button></div></form></details>';
   return h;
+}
+function addTargetCal() { const c = (S.cal.cals || []).filter((x) => x.canAdd); return c.find((x) => x.id === S.calAdd) || c.find((x) => x.primary) || c[0] || null; }
+async function addToGoogle(o) {
+  try {
+    if (!G.hasToken() || !G.canWrite()) { await G.connect(); S.g = { state: 'loading' }; }
+    if (!S.cal.cals || !S.cal.cals.some((c) => 'canAdd' in c)) S.cal.cals = await G.listCalendars();
+    const cal = addTargetCal(); if (!cal) { toast('None of your Google calendars can take new events.'); return; }
+    const g = await G.addEvent(cal.id, o);
+    const cur2 = S.events.find((x) => x.id === o.id) || o;
+    await put('events', { ...cur2, gcal: g });
+    toast('Added to Google Calendar · ' + cal.summary);
+    refreshGoogle();
+  } catch (e) { toast('Saved here, but couldn’t add it to Google Calendar: ' + (G.isExpired(e) ? 'Google needs a refresh tap.' : errText(e))); if (S.g.state === 'loading') refreshGoogle(); }
 }
 function openGDlg(e) { cur = null; df.innerHTML = '<h2>' + esc(e.title) + '</h2><p><b>' + esc(fmtD(e.date)) + '</b> ' + (e.time ? esc(fmtT(e.time)) + (e.end ? ' to ' + esc(fmtT(e.end)) : '') : 'All day') + '</p>' + (e.notes ? '<p>' + esc(e.notes) + '</p>' : '') + '<p class="note">From Google Calendar · ' + esc(e.cal) + '. Change it in Google Calendar.</p><div class="acts">' + (e.link ? '<a class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center" href="' + esc(e.link) + '" target="_blank" rel="noopener">Open in Google Calendar</a>' : '') + '<button type="button" class="btn" id="dCancel">Close</button></div>'; try { dlg.showModal(); } catch (x) { dlg.setAttribute('open', ''); } }
 let gIndex = [];
@@ -283,7 +297,12 @@ function calSettings() {
   let h = '<div class="sechead" style="margin-top:32px"><h2>Google calendars</h2>' + (S.g.state === 'ok' || S.g.state === 'expired' ? '<button class="btn small ghost" data-gdisconnect="1">Disconnect Google</button>' : '') + '</div>';
   if (!S.cal.cals) return h + (calNote() || '<p class="empty">Loading your calendars…</p>');
   const sel = selectedCals().map((c) => c.id);
-  return h + '<p class="note">Tick the calendars to show, and say whose they are so the colours and person filter work. Google events are read only here. These choices are saved on this device.</p>' + calNote() + '<ul class="items cals panel">' + S.cal.cals.map((c) => '<li class="it"><input type="checkbox" data-calpick="' + esc(c.id) + '"' + (sel.includes(c.id) ? ' checked' : '') + ' aria-label="Show ' + esc(c.summary) + '"><span class="tx" style="cursor:default">' + esc(c.summary) + '</span><select data-calwho="' + esc(c.id) + '" aria-label="Whose calendar">' + optMembers(S.calMap[c.id] || 'all', 'Everyone') + '</select></li>').join('') + '</ul>';
+  return h + '<p class="note">Tick the calendars to show, and say whose they are so the colours and person filter work. Google events are read only here. These choices are saved on this device.</p>' + calNote() + addCalSetting() + '<ul class="items cals panel">' + S.cal.cals.map((c) => '<li class="it"><input type="checkbox" data-calpick="' + esc(c.id) + '"' + (sel.includes(c.id) ? ' checked' : '') + ' aria-label="Show ' + esc(c.summary) + '"><span class="tx" style="cursor:default">' + esc(c.summary) + '</span><select data-calwho="' + esc(c.id) + '" aria-label="Whose calendar">' + optMembers(S.calMap[c.id] || 'all', 'Everyone') + '</select></li>').join('') + '</ul>';
+}
+function addCalSetting() {
+  const c = (S.cal.cals || []).filter((x) => x.canAdd); if (!c.length) return '';
+  const t = addTargetCal();
+  return '<p class="note"><label for="calAdd" style="display:inline">When you tick “Also add to Google Calendar”, add events to </label><select id="calAdd" data-caladd="1" style="width:auto">' + c.map((x) => '<option value="' + esc(x.id) + '"' + (t && t.id === x.id ? ' selected' : '') + '>' + esc(x.summary) + '</option>').join('') + '</select></p>';
 }
 function deviceSettings() {
   const wl = 'wakeLock' in navigator;
@@ -318,11 +337,19 @@ function render() {
 
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
+function gcalBox(o) {
+  if (o.gcal) return '<p class="note">Also in Google Calendar. Changes here don’t update it' + (o.gcal.link && o.gcal.link.startsWith('https://') ? ': <a href="' + esc(o.gcal.link) + '" target="_blank" rel="noopener">open it in Google</a>' : '') + '.</p>';
+  if (!G.configured()) return '';
+  const cal = addTargetCal();
+  // Ticked by default for new events on a device that has connected Google; never for existing ones.
+  const on = cur && cur.isNew && G.wasConnected();
+  return '<label class="switch"><input type="checkbox" name="addg" value="1"' + (on ? ' checked' : '') + '> Also add to Google Calendar' + (cal ? ' (' + esc(cal.summary) + ')' : '') + '</label>';
+}
 function openDlg(c, obj, isNew) {
   cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
-    '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week']].map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
+    '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week']].map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">' + gcalBox(o);
   if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + picks;
   if (c === 'reminders') h += '<label for="f_t">Reminder</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '"></div><div><label for="f_s">Time</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div></div>' + picks;
   h += '<div class="acts">' + (isNew ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
@@ -330,9 +357,11 @@ function openDlg(c, obj, isNew) {
 }
 df.addEventListener('submit', (e) => {
   e.preventDefault(); if (!cur) return; const fd = new FormData(df); const o = { ...cur.obj };
-  for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
+  for (const [k, v] of fd.entries()) if (k !== 'who' && k !== 'addg') o[k] = String(v).trim();
   o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
+  const addg = cur.c === 'events' && fd.get('addg') === '1';
   put(cur.c, o); dlg.close(); cur = null;
+  if (addg) addToGoogle(o);
 });
 df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; del(c, obj.id); } });
 
@@ -365,6 +394,7 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); loadCalEvents().then(render, gFail); return; }
+  if (t.dataset.caladd) { S.calAdd = t.value; try { localStorage.setItem('fh-caladd', S.calAdd); } catch (x) {} t.blur(); render(); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
   if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
 });
