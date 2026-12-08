@@ -1,0 +1,409 @@
+import * as store from './store.js';
+import * as G from './google.js';
+
+const DEF_MEMBERS = [{ id: 'p1', name: 'Alex', color: '#2f6fde', role: 'Parent' }, { id: 'p2', name: 'Sam', color: '#d6336c', role: 'Parent' }, { id: 'p3', name: 'Maya', color: '#0f9b8e', role: 'Kid' }, { id: 'p4', name: 'Leo', color: '#e8780c', role: 'Kid' }];
+const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
+const COLS = store.COLS;
+// mode: loading | local (this device only) | auth (signed out) | setup (no family yet) | db (shared)
+const S = { members: DEF_MEMBERS.map((m) => ({ ...m })), events: [], todos: [], reminders: [], who: 'all', view: 'today', weekOff: 0, mode: 'loading', hh: null, user: null, authView: 'in', authMsg: '', authErr: '' };
+try { S.who = localStorage.getItem('fh-who') || 'all'; } catch (e) {}
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parse = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fmtT = (t) => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + pad(m) + (h < 12 ? ' am' : ' pm'); };
+const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtD = (s) => { const d = parse(s); return DOW[d.getDay()].slice(0, 3) + ' ' + MON[d.getMonth()] + ' ' + d.getDate(); };
+const mem = (id) => S.members.find((m) => m.id === id);
+const ini = (n) => esc((n || '?').trim().charAt(0).toUpperCase());
+const errText = (e) => String(e?.message || e || 'Something went wrong.');
+
+/* ---------- storage: shared family data when signed in, this device otherwise ---------- */
+function banner(msg) { const b = $('banner'); b.textContent = msg || ''; b.hidden = !msg; }
+function useLocal() {
+  S.mode = 'local';
+  const j = store.loadLocal();
+  for (const c of COLS) S[c] = Array.isArray(j[c]) ? j[c] : [];
+  if (Array.isArray(j.members) && j.members.length) S.members = j.members;
+  banner('Try-it-out mode: changes are saved on this device only. Follow SETUP.md to turn on family logins and sharing.');
+  render();
+}
+const saveLocal = () => store.saveLocal({ events: S.events, todos: S.todos, reminders: S.reminders, members: S.members });
+
+let unwatchHH = null, reloadT = null, pollT = null;
+async function initStore() {
+  if (!store.sb) { useLocal(); return; }
+  if (/type=recovery/.test(location.hash + location.search)) S.authView = 'newpw';
+  store.onAuth((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') { S.user = session?.user || null; S.mode = 'auth'; S.authView = 'newpw'; render(); return; }
+    if (event === 'SIGNED_IN' && S.mode === 'auth' && S.authView !== 'newpw') afterSignIn(session);
+    if (event === 'SIGNED_OUT') { stopWatching(); S.user = null; S.hh = null; S.mode = 'auth'; S.authView = 'in'; render(); }
+  });
+  const session = await store.getSession();
+  if (!session) { S.mode = 'auth'; render(); return; }
+  afterSignIn(session);
+}
+async function afterSignIn(session) {
+  S.user = session.user;
+  if (S.authView === 'newpw') { S.mode = 'auth'; render(); return; }
+  try {
+    const hh = await store.myHousehold();
+    if (!hh) { S.mode = 'setup'; render(); return; }
+    await openHousehold(hh);
+  } catch (e) { S.mode = 'auth'; S.authErr = 'Couldn’t load your family: ' + errText(e); render(); }
+}
+async function openHousehold(hh) {
+  S.hh = hh;
+  if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x }));
+  Object.assign(S, await store.loadItems(hh.id));
+  S.mode = 'db'; banner(''); render();
+  stopWatching();
+  unwatchHH = store.watchHousehold(hh.id, scheduleReload);
+  pollT = setInterval(scheduleReload, 120000); // safety net if the live connection drops
+}
+function stopWatching() { if (unwatchHH) { try { unwatchHH(); } catch (e) {} unwatchHH = null; } clearInterval(pollT); }
+function scheduleReload() { clearTimeout(reloadT); reloadT = setTimeout(reloadShared, 400); }
+async function reloadShared() {
+  if (S.mode !== 'db' || !S.hh) return;
+  try {
+    const hh = await store.myHousehold();
+    if (hh) { S.hh = hh; if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x })); }
+    Object.assign(S, await store.loadItems(S.hh.id));
+    banner(''); render();
+  } catch (e) { banner('Can’t reach the family data right now. Showing what was last loaded.'); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { scheduleReload(); refreshGoogle(); } });
+
+async function put(c, obj) {
+  const i = S[c].findIndex((x) => x.id === obj.id); if (i >= 0) S[c][i] = obj; else S[c].push(obj); render();
+  if (S.mode === 'db') { try { await store.putItem(S.hh.id, c, obj); } catch (e) { toast('Couldn’t save that. Check your connection.'); } } else saveLocal();
+}
+async function del(c, id) {
+  const obj = S[c].find((x) => x.id === id); S[c] = S[c].filter((x) => x.id !== id); render();
+  if (S.mode === 'db') { try { await store.deleteItem(S.hh.id, id); } catch (e) { toast('Couldn’t delete that.'); } } else saveLocal();
+  if (obj) toast('Deleted “' + (obj.title || obj.text) + '”', () => put(c, obj));
+}
+async function saveMembers(m) {
+  S.members = m; render();
+  if (S.mode === 'db') { try { await store.saveHouseholdMembers(S.hh.id, m); } catch (e) { toast('Couldn’t save the family names.'); return; } } else saveLocal();
+  toast('Family saved');
+}
+let tt; function toast(msg, undo) { $('toastMsg').textContent = msg; const u = $('toastUndo'); u.hidden = !undo; u.onclick = () => { undo && undo(); $('toast').hidden = true; }; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => ($('toast').hidden = true), 5000); }
+
+/* ---------- Google (this person's own account, read only) ---------- */
+// g.state: off (not set up) | idle (not connected) | loading | ok | expired | err
+const MAILQ_DEF = 'newer_than:14d -category:promotions -category:social (school OR appointment OR booking OR reminder OR invitation OR confirmed OR dentist OR doctor OR club OR party OR "parents evening")';
+S.mailQ = MAILQ_DEF; try { S.mailQ = localStorage.getItem('fh-mailq') || MAILQ_DEF; } catch (e) {}
+S.g = { state: !G.configured() ? 'off' : G.hasToken() ? 'loading' : G.wasConnected() ? 'expired' : 'idle', msg: '' };
+S.mail = { items: null, at: 0 };
+S.cal = { cals: null, ev: {}, at: 0 };
+S.calSel = null; S.calMap = {};
+try { S.calSel = JSON.parse(localStorage.getItem('fh-calsel') || 'null'); S.calMap = JSON.parse(localStorage.getItem('fh-calmap') || '{}') || {}; } catch (e) {}
+let calRange = null, gTimer = null, gBusy = false;
+function saveCalPrefs() { try { localStorage.setItem('fh-calsel', JSON.stringify(S.calSel)); localStorage.setItem('fh-calmap', JSON.stringify(S.calMap)); } catch (e) {} }
+function selectedCals() { const c = S.cal.cals || []; if (Array.isArray(S.calSel)) return c.filter((x) => S.calSel.includes(x.id)); return c.filter((x) => x.primary || /family/i.test(x.summary || '')); }
+function weekStart(off) { const n = new Date(), b = new Date(n.getFullYear(), n.getMonth(), n.getDate()); return addDays(b, -((b.getDay() + 6) % 7) + off * 7); }
+function wantRange() { const a = weekStart(Math.min(0, S.weekOff)); const b = addDays(weekStart(Math.max(0, S.weekOff)), 7); if (calRange && a >= calRange[0] && b <= calRange[1]) return calRange; return [addDays(a, -7), addDays(b, 35)]; }
+function gFail(e) { S.g = { state: G.isExpired(e) ? 'expired' : 'err', msg: G.isExpired(e) ? '' : errText(e) }; render(); }
+function parseEvents(list, cal) {
+  const out = [];
+  for (const e of list || []) {
+    if (e.status === 'cancelled') continue;
+    if (Array.isArray(e.attendees) && e.attendees.some((a) => a && a.self && a.responseStatus === 'declined')) continue;
+    const st = e.start || {}, en = e.end || {}; const link = String(e.htmlLink || '');
+    const base = { src: 'g', gid: String(e.id || uid()), title: String(e.summary || '(busy)'), notes: String(e.location || ''), cal: String(cal.summary || 'Google'), calId: cal.id, link: link.startsWith('https://') ? link : '' };
+    if (st.dateTime) { const a = new Date(st.dateTime), b = en.dateTime ? new Date(en.dateTime) : null; if (isNaN(a)) continue; out.push({ ...base, date: ymd(a), time: pad(a.getHours()) + ':' + pad(a.getMinutes()), end: b && !isNaN(b) && ymd(b) === ymd(a) ? pad(b.getHours()) + ':' + pad(b.getMinutes()) : '' }); }
+    else if (st.date) { let d = parse(st.date); const last = en.date ? addDays(parse(en.date), -1) : d; for (let i = 0; d <= last && i < 31; i++, d = addDays(d, 1)) out.push({ ...base, date: ymd(d), time: '', end: '' }); }
+  }
+  return out;
+}
+async function loadCalEvents() {
+  calRange = wantRange(); const ev = {};
+  await Promise.all(selectedCals().map(async (c) => { ev[c.id] = parseEvents(await G.listEvents(c.id, calRange[0], calRange[1]), c); }));
+  S.cal.ev = ev; S.cal.at = Date.now();
+}
+async function loadMail() { S.mail = { items: await G.searchMail(S.mailQ), at: Date.now() }; }
+async function refreshGoogle() {
+  if (!G.configured() || gBusy) return;
+  if (!G.hasToken()) { if (G.wasConnected() && S.g.state !== 'idle') { S.g = { state: 'expired' }; render(); } return; }
+  gBusy = true;
+  try {
+    if (!S.cal.cals) S.cal.cals = await G.listCalendars();
+    await Promise.all([loadCalEvents(), loadMail()]);
+    S.g = { state: 'ok' }; render();
+  } catch (e) { gFail(e); } finally { gBusy = false; }
+  clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
+}
+async function connectGoogle() {
+  try { await G.connect(); S.g = { state: 'loading' }; S.cal.cals = null; render(); refreshGoogle(); }
+  catch (e) { S.g = { state: G.wasConnected() ? 'expired' : 'idle', msg: errText(e) }; render(); }
+}
+function disconnectGoogle() { G.disconnect(); clearInterval(gTimer); S.g = { state: 'idle' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render(); }
+function gEventsOn(d) { const k = ymd(d); const out = [], seen = new Set(); for (const c of selectedCals()) for (const e of (S.cal.ev[c.id] || [])) if (e.date === k && !seen.has(e.gid)) { seen.add(e.gid); const w = S.calMap[c.id]; const ev = { ...e, who: w && w !== 'all' ? [w] : [] }; if (forWho(ev)) out.push(ev); } return out; }
+function gPrompt(what) {
+  const g = S.g;
+  if (g.state === 'off') return '<p class="note">Google ' + what + ' isn’t set up for this app yet. SETUP.md, step 5, explains how.</p>';
+  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads, and only on this device. <button class="btn small" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'expired') return '<p class="note">Google needs a quick tap to keep showing your ' + what + '. <button class="btn small" data-gconnect="1">Refresh Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'err') return '<p class="note">Couldn’t load Google ' + what + ' just now: ' + esc(g.msg) + ' <button class="btn small ghost" data-gretry="1">Try again</button></p>';
+  return '';
+}
+function calNote() { return S.g.state === 'loading' || S.g.state === 'ok' ? '' : gPrompt('Calendar'); }
+function mailHTML() {
+  let h = '';
+  if (S.g.state === 'loading' && !S.mail.items) return '<p class="empty">Checking your email…</p>';
+  if (S.g.state !== 'ok' && S.g.state !== 'loading') h += gPrompt('email');
+  const m = S.mail;
+  if (m.items) {
+    h += m.items.length ? '<ul class="items">' + m.items.map((x, i) => '<li class="it"><span class="tx">' + esc(x.subject) + '<span class="sn">' + esc(x.from) + (x.snippet ? ' · ' + esc(x.snippet) : '') + '</span></span><div class="ma"><button class="btn small ghost" data-mailrem="' + i + '">+ Reminder</button><button class="btn small ghost" data-mailev="' + i + '">+ Event</button>' + (x.url ? '<a class="btn small ghost" href="' + esc(x.url) + '" target="_blank" rel="noopener">Open</a>' : '') + '</div></li>').join('') + '</ul>' : '<p class="empty">No family emails in the last two weeks.</p>';
+    if (m.at) h += '<p class="note">Checked ' + esc(new Date(m.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</p>';
+  }
+  if (S.g.state !== 'off') h += '<details><summary class="note" style="cursor:pointer;min-height:32px">Change what to look for</summary><form id="mailForm"><input name="q" value="' + esc(S.mailQ) + '" aria-label="Gmail search"><div class="acts" style="justify-content:flex-start"><button class="btn small">Save</button><button type="button" class="btn small ghost" data-mailreset="1">Reset</button></div></form></details>';
+  return h;
+}
+function openGDlg(e) { cur = null; df.innerHTML = '<h2>' + esc(e.title) + '</h2><p><b>' + esc(fmtD(e.date)) + '</b> ' + (e.time ? esc(fmtT(e.time)) + (e.end ? ' to ' + esc(fmtT(e.end)) : '') : 'All day') + '</p>' + (e.notes ? '<p>' + esc(e.notes) + '</p>' : '') + '<p class="note">From Google Calendar · ' + esc(e.cal) + '. Change it in Google Calendar.</p><div class="acts">' + (e.link ? '<a class="btn ghost" style="text-decoration:none;display:inline-flex;align-items:center" href="' + esc(e.link) + '" target="_blank" rel="noopener">Open in Google Calendar</a>' : '') + '<button type="button" class="btn" id="dCancel">Close</button></div>'; try { dlg.showModal(); } catch (x) { dlg.setAttribute('open', ''); } }
+let gIndex = [];
+
+/* ---------- helpers ---------- */
+const whoArr = (x) => Array.isArray(x.who) ? x.who : (x.who && x.who !== 'all' ? [x.who] : []);
+const forWho = (x) => S.who === 'all' || whoArr(x).length === 0 || whoArr(x).includes(S.who);
+function whoTags(x) { const a = whoArr(x); if (!a.length) return '<span><span class="dot" style="background:var(--fam)"></span>Everyone</span>'; return a.map((id) => { const m = mem(id); return m ? '<span><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</span>' : ''; }).join(''); }
+function firstColor(x) { const m = mem(whoArr(x)[0]); return m ? m.color : 'var(--fam)'; }
+function occurs(e, d) {
+  const s = parse(e.date); if (d < s) return false; if (e.until && d > parse(e.until)) return false;
+  const r = e.repeat || 'none';
+  if (r === 'none') return ymd(d) === e.date;
+  if (r === 'daily') return true;
+  if (r === 'weekdays') return d.getDay() > 0 && d.getDay() < 6;
+  if (r === 'weekly') return d.getDay() === s.getDay();
+  return false;
+}
+const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat(gEventsOn(d)).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+const optMembers = (sel, allLabel) => '<option value="all"' + (sel === 'all' || !sel ? ' selected' : '') + '>' + allLabel + '</option>' + S.members.map((m) => '<option value="' + esc(m.id) + '"' + (sel === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('');
+
+/* ---------- header ---------- */
+function tick() { const n = new Date(); $('dayName').textContent = DOW[n.getDay()]; $('dateLine').textContent = n.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }); $('clock').textContent = n.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+let lastDay = ymd(new Date());
+setInterval(() => { tick(); const d = ymd(new Date()); if (d !== lastDay) { lastDay = d; render(); } }, 15000);
+function renderChips() {
+  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '"><span class="av" style="background:var(--fam)">★</span>Everyone</button>' +
+    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span>' + esc(m.name) + '</button>').join('');
+}
+
+/* ---------- sign in and family setup ---------- */
+function vAuth() {
+  const a = S.authView, msg = S.authMsg ? '<p class="note">' + esc(S.authMsg) + '</p>' : '', err = S.authErr ? '<p class="err" role="alert">' + esc(S.authErr) + '</p>' : '';
+  if (a === 'newpw') return '<div class="auth panel"><h2>Choose a new password</h2>' + err + '<form id="pwForm"><label for="a_p">New password</label><input id="a_p" type="password" name="password" minlength="8" autocomplete="new-password" required><div class="acts"><button class="btn">Save password</button></div></form></div>';
+  if (a === 'reset') return '<div class="auth panel"><h2>Forgot your password?</h2><p class="note">We’ll email you a link to choose a new one.</p>' + msg + err + '<form id="resetForm"><label for="a_e">Email</label><input id="a_e" type="email" name="email" autocomplete="email" required><div class="acts"><button class="btn">Send link</button><button type="button" class="linkish" data-auth="in">Back to sign in</button></div></form></div>';
+  const up = a === 'up';
+  return '<div class="auth panel"><h2>' + (up ? 'Create your account' : 'Sign in to Family Hub') + '</h2><p class="note">' + (up ? 'Each grown-up (and older kid) can have their own login. Everyone sees the same family calendar and lists.' : 'Welcome back. This device will stay signed in.') + '</p>' + msg + err +
+    '<form id="authForm" data-up="' + (up ? 1 : '') + '"><label for="a_e">Email</label><input id="a_e" type="email" name="email" autocomplete="email" required><label for="a_p">Password</label><input id="a_p" type="password" name="password" minlength="8" autocomplete="' + (up ? 'new-password' : 'current-password') + '" required>' +
+    '<div class="acts"><button class="btn">' + (up ? 'Create account' : 'Sign in') + '</button></div></form>' +
+    '<p>' + (up ? '<button class="linkish" data-auth="in">I already have an account</button>' : '<button class="linkish" data-auth="up">New here? Create an account</button><br><button class="linkish" data-auth="reset">Forgot password</button>') + '</p></div>';
+}
+function vSetup() {
+  const err = S.authErr ? '<p class="err" role="alert">' + esc(S.authErr) + '</p>' : '';
+  return '<div class="auth"><h2>Set up your family</h2><p class="note">Signed in as ' + esc(S.user?.email) + '. <button class="linkish" data-signout="1">Sign out</button></p>' + err +
+    '<section class="panel" style="margin-top:16px"><h3>Joining your family?</h3><p class="note">Ask whoever set it up for the invite code. It’s on their Family tab.</p><form id="joinForm"><label for="j_c">Invite code</label><input id="j_c" name="code" autocomplete="off" autocapitalize="characters" required><div class="acts"><button class="btn">Join family</button></div></form></section>' +
+    '<section class="panel" style="margin-top:16px"><h3>First one here?</h3><p class="note">Start a new family. You can change names and colours afterwards, then share the invite code.</p><form id="createForm"><label for="c_n">Family name</label><input id="c_n" name="name" value="Our family" required><div class="acts"><button class="btn">Start our family</button></div></form></section></div>';
+}
+
+/* ---------- views ---------- */
+function evRow(e, d, now) {
+  const today = ymd(d) === ymd(new Date()); let cls = 'ev';
+  if (today && e.time) { const nm = now.getHours() * 60 + now.getMinutes(); const [sh, sm] = e.time.split(':').map(Number); const st = sh * 60 + sm; let en = st + 60; if (e.end) { const [eh, em] = e.end.split(':').map(Number); en = eh * 60 + em; } if (nm >= en) cls += ' past'; else if (nm >= st) cls += ' now'; }
+  const act = e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"';
+  return '<li class="' + cls + '" ' + act + ' tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' ? '<span>↻ ' + esc(e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
+}
+function todoItem(t) {
+  const due = t.due ? '<span class="meta' + (!t.done && t.due < ymd(new Date()) ? ' late' : '') + '">' + esc(fmtD(t.due)) + '</span>' : '';
+  return '<li class="it' + (t.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(t.id) + '"' + (t.done ? ' checked' : '') + ' aria-label="Done"><span class="tx" data-edit="todos" data-id="' + esc(t.id) + '">' + esc(t.text) + '<span class="who">' + whoTags(t) + '</span></span>' + due + '<button class="x" data-del="todos" data-id="' + esc(t.id) + '" aria-label="Delete">×</button></li>';
+}
+function remItem(r) {
+  const td = ymd(new Date()); const late = !r.done && r.date && (r.date < td || (r.date === td && r.time && r.time < pad(new Date().getHours()) + ':' + pad(new Date().getMinutes())));
+  return '<li class="it' + (r.done ? ' done' : '') + '"><input type="checkbox" data-tog="reminders" data-id="' + esc(r.id) + '"' + (r.done ? ' checked' : '') + ' aria-label="Done"><span class="tx" data-edit="reminders" data-id="' + esc(r.id) + '">' + esc(r.text) + '<span class="who">' + whoTags(r) + '</span></span><span class="meta' + (late ? ' late' : '') + '">' + (r.date ? esc(r.date === td ? 'Today' : fmtD(r.date)) : '') + (r.time ? ' ' + esc(fmtT(r.time)) : '') + '</span><button class="x" data-del="reminders" data-id="' + esc(r.id) + '" aria-label="Delete">×</button></li>';
+}
+const remSort = (a, b) => ((a.date || '9') + (a.time || '')).localeCompare((b.date || '9') + (b.time || ''));
+
+function vToday() {
+  const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
+  const evs = eventsOn(d);
+  let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 style="margin:18px 0 4px">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
+  const rems = S.reminders.filter((r) => !r.done && forWho(r) && (!r.date || r.date <= ymd(addDays(d, 1)))).sort(remSort);
+  const todos = S.todos.filter((t) => !t.done && forWho(t)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 10);
+  return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() +
+    (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing on the calendar today.</p>') +
+    (soon ? '<div style="margin-top:12px">' + soon + '</div>' : '') + '</section>' +
+    '<aside><section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
+    '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
+    '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
+}
+function vWeek() {
+  const n = new Date(), base = new Date(n.getFullYear(), n.getMonth(), n.getDate()); const start = addDays(base, -((base.getDay() + 6) % 7) + S.weekOff * 7); const td = ymd(base);
+  let cols = ''; for (let i = 0; i < 7; i++) {
+    const d = addDays(start, i), k = ymd(d); const l = eventsOn(d);
+    cols += '<div class="wd' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span><button class="x" data-new="events" data-date="' + k + '" aria-label="Add event on ' + esc(fmtD(k)) + '">+</button></h3>' +
+      l.map((e) => '<button class="we" ' + (e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"') + '><small><span class="dot" style="background:' + esc(firstColor(e)) + '"></span>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') + '</div>';
+  }
+  const end = addDays(start, 6);
+  return '<div class="sechead"><h2>' + MON[start.getMonth()] + ' ' + start.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-wk="-1">← Prev</button><button class="btn small ghost" data-wk="0">This week</button><button class="btn small ghost" data-wk="1">Next →</button><button class="btn small" data-new="events" data-date="' + ymd(S.weekOff ? start : base) + '">+ Event</button></div></div>' + calNote() + '<div class="week">' + cols + '</div>';
+}
+function vTodos() {
+  const lists = [...new Set([...LISTS, ...S.todos.map((t) => t.list || 'Home')])];
+  const sel = S.who === 'all' ? 'all' : S.who;
+  return '<div class="sechead"><h2>To-do lists</h2></div><form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="List">' + lists.map((l) => '<option>' + esc(l) + '</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date"><button class="btn">Add</button></form>' +
+    '<div class="lists">' + lists.map((l) => {
+      const it = S.todos.filter((t) => (t.list || 'Home') === l && forWho(t)).sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9')); const dn = it.filter((t) => t.done).length;
+      return '<section class="panel"><div class="sechead"><h3>' + esc(l) + ' <span class="meta">' + (it.length - dn) + ' left</span></h3>' + (dn ? '<button class="btn small ghost" data-clear="' + esc(l) + '">Clear done</button>' : '') + '</div>' + (it.length ? '<ul class="items">' + it.map(todoItem).join('') + '</ul>' : '<p class="empty">Empty.</p>') + '</section>';
+    }).join('') + '</div>';
+}
+function vRem() {
+  const td = ymd(new Date()); const all = S.reminders.filter(forWho).sort(remSort);
+  const grp = [['Overdue', all.filter((r) => !r.done && r.date && r.date < td)], ['Today', all.filter((r) => !r.done && r.date === td)], ['Coming up', all.filter((r) => !r.done && (!r.date || r.date > td))]];
+  const done = all.filter((r) => r.done);
+  return '<div class="sechead"><h2>Reminders</h2></div><form class="add" id="addRem"><input name="text" placeholder="Remind us to…" required aria-label="Reminder"><select name="who" aria-label="For">' + optMembers(S.who, 'Everyone') + '</select><input type="date" name="date" value="' + td + '" aria-label="Date"><input type="time" name="time" aria-label="Time"><button class="btn">Add</button></form>' +
+    '<div class="lists">' + grp.map(([h, l]) => '<section class="panel"><h3 style="margin-bottom:8px">' + h + '</h3>' + (l.length ? '<ul class="items">' + l.map(remItem).join('') + '</ul>' : '<p class="empty">None.</p>') + '</section>').join('') + '</div>' +
+    (done.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:800;min-height:44px">Done (' + done.length + ')</summary><ul class="items">' + done.map(remItem).join('') + '</ul></details>' : '');
+}
+function vFamily() {
+  return '<div class="sechead"><h2>Your family</h2></div><p class="note">Change the names and pick a colour for each person, then press Save. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
+    S.members.map((m, i) => '<div class="panel"><div style="display:flex;align-items:center;gap:10px"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span><h3>Person ' + (i + 1) + '</h3></div><label for="n' + i + '">Name</label><input id="n' + i + '" name="n' + i + '" value="' + esc(m.name) + '" required><div class="row2"><div><label for="r' + i + '">Role</label><input id="r' + i + '" name="r' + i + '" value="' + esc(m.role || '') + '"></div><div><label for="c' + i + '">Colour</label><input type="color" id="c' + i + '" name="c' + i + '" value="' + esc(m.color) + '"></div></div></div>').join('') +
+    '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button></div></form>' +
+    accountSettings() + calSettings() + deviceSettings();
+}
+function accountSettings() {
+  if (S.mode !== 'db') return '<div class="sechead" style="margin-top:32px"><h2>Sharing</h2></div><p class="note">Changes are saved in this browser only right now. Follow SETUP.md to turn on family logins so everyone shares the same calendar and lists.</p>';
+  return '<div class="sechead" style="margin-top:32px"><h2>Invite your family</h2></div><div class="panel"><p class="note">Send everyone the link to this app. They create an account, choose “Joining your family?” and type this code:</p><p class="code">' + esc(S.hh.invite_code) + '</p><p class="note">Signed in as ' + esc(S.user?.email) + ' · ' + esc(S.hh.name) + '. <button class="linkish" data-signout="1">Sign out</button></p></div>';
+}
+function calSettings() {
+  let h = '<div class="sechead" style="margin-top:32px"><h2>Google calendars</h2>' + (S.g.state === 'ok' || S.g.state === 'expired' ? '<button class="btn small ghost" data-gdisconnect="1">Disconnect Google</button>' : '') + '</div>';
+  if (!S.cal.cals) return h + (calNote() || '<p class="empty">Loading your calendars…</p>');
+  const sel = selectedCals().map((c) => c.id);
+  return h + '<p class="note">Tick the calendars to show, and say whose they are so the colours and person filter work. Google events are read only here. These choices are saved on this device.</p>' + calNote() + '<ul class="items cals panel">' + S.cal.cals.map((c) => '<li class="it"><input type="checkbox" data-calpick="' + esc(c.id) + '"' + (sel.includes(c.id) ? ' checked' : '') + ' aria-label="Show ' + esc(c.summary) + '"><span class="tx" style="cursor:default">' + esc(c.summary) + '</span><select data-calwho="' + esc(c.id) + '" aria-label="Whose calendar">' + optMembers(S.calMap[c.id] || 'all', 'Everyone') + '</select></li>').join('') + '</ul>';
+}
+function deviceSettings() {
+  const wl = 'wakeLock' in navigator;
+  return '<div class="sechead" style="margin-top:32px"><h2>This device</h2></div><div class="panel">' +
+    (wl ? '<label class="switch"><input type="checkbox" data-wake="1"' + (wakeWanted ? ' checked' : '') + '> Keep the screen on (for a wall tablet)</label>' : '<p class="note">To keep a wall tablet’s screen on, turn off auto-lock in the tablet’s settings.</p>') +
+    '<p class="note">To install: on iPhone or iPad, tap Share then “Add to Home Screen”. On Android, tap the ⋮ menu then “Install app”. Times show in this device’s time zone.</p></div>';
+}
+
+/* ---------- keep the screen on (wall tablet) ---------- */
+let wakeWanted = false, wakeLock = null;
+try { wakeWanted = localStorage.getItem('fh-wake') === '1'; } catch (e) {}
+async function applyWake() {
+  if (!('wakeLock' in navigator)) return;
+  if (wakeWanted && !wakeLock && !document.hidden) { try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch (e) {} }
+  if (!wakeWanted && wakeLock) { try { await wakeLock.release(); } catch (e) {} wakeLock = null; }
+}
+document.addEventListener('visibilitychange', applyWake);
+
+const VIEWS = { today: vToday, week: vWeek, todos: vTodos, reminders: vRem, family: vFamily };
+function render() {
+  const out = S.mode === 'auth' || S.mode === 'setup';
+  document.body.classList.toggle('signed-out', out);
+  if (S.mode === 'loading') return;
+  if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
+  renderChips();
+  for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addRem,#famForm,#mailForm'); if (keep) return;
+  gIndex = [];
+  if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
+  $('view').innerHTML = VIEWS[S.view]();
+}
+
+/* ---------- dialog ---------- */
+const dlg = $('dlg'), df = $('dform'); let cur = null;
+function openDlg(c, obj, isNew) {
+  cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
+  if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
+    '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week']].map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
+  if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + picks;
+  if (c === 'reminders') h += '<label for="f_t">Reminder</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '"></div><div><label for="f_s">Time</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div></div>' + picks;
+  h += '<div class="acts">' + (isNew ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
+  df.innerHTML = h; try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } setTimeout(() => $('f_t')?.focus(), 30);
+}
+df.addEventListener('submit', (e) => {
+  e.preventDefault(); if (!cur) return; const fd = new FormData(df); const o = { ...cur.obj };
+  for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
+  o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
+  put(cur.c, o); dlg.close(); cur = null;
+});
+df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; del(c, obj.id); } });
+
+/* ---------- taps and clicks ---------- */
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
+  if (t.dataset.signout) { store.signOut(); return; }
+  if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
+  if (t.dataset.gconnect) { connectGoogle(); return; }
+  if (t.dataset.gretry) { S.g = { state: 'loading' }; render(); refreshGoogle(); return; }
+  if (t.dataset.gdisconnect) { disconnectGoogle(); return; }
+  if (t.dataset.mailreset) { S.mailQ = MAILQ_DEF; try { localStorage.removeItem('fh-mailq'); } catch (x) {} t.blur(); refreshGoogle(); return; }
+  if (t.dataset.mailrem || t.dataset.mailev) {
+    const x = (S.mail.items || [])[+(t.dataset.mailrem || t.dataset.mailev)]; if (!x) return; const pre = S.who === 'all' ? [] : [S.who]; const td = ymd(new Date());
+    if (t.dataset.mailrem) openDlg('reminders', { id: uid(), text: x.subject, date: td, time: '', who: pre, done: false }, true); else openDlg('events', { id: uid(), title: x.subject, date: td, time: '', end: '', who: pre, repeat: 'none', notes: 'From email' }, true); return;
+  }
+  if (t.dataset.who) { S.who = t.dataset.who; try { localStorage.setItem('fh-who', S.who); } catch (x) {} render(); return; }
+  if (t.dataset.new) {
+    const c = t.dataset.new; const pre = S.who === 'all' ? [] : [S.who]; const td = ymd(new Date());
+    openDlg(c, c === 'events' ? { id: uid(), title: '', date: t.dataset.date || td, time: '', end: '', who: pre, repeat: 'none' } : c === 'todos' ? { id: uid(), text: '', list: 'Home', who: pre, done: false, created: Date.now() } : { id: uid(), text: '', date: td, time: '', who: pre, done: false }, true); return;
+  }
+  if (t.dataset.edit) { const o = S[t.dataset.edit].find((x) => x.id === t.dataset.id); if (o) openDlg(t.dataset.edit, o, false); return; }
+  if (t.dataset.del) { del(t.dataset.del, t.dataset.id); return; }
+  if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
+  if (t.dataset.clear) { const l = t.dataset.clear; const gone = S.todos.filter((x) => (x.list || 'Home') === l && x.done && forWho(x)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li[data-edit],li[data-gev]')) e.target.click(); });
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
+  if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); loadCalEvents().then(render, gFail); return; }
+  if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
+  if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
+});
+async function authSubmit(f, fd) {
+  S.authErr = ''; S.authMsg = '';
+  const email = String(fd.get('email') || '').trim(), password = String(fd.get('password') || '');
+  const btn = f.querySelector('button.btn'); if (btn) btn.disabled = true;
+  try {
+    if (f.id === 'authForm' && f.dataset.up) {
+      const r = await store.signUp(email, password);
+      if (!r.session) { S.authView = 'in'; S.authMsg = 'Nearly there. We sent a confirmation link to ' + email + '. Open it on this device, then sign in.'; }
+    } else if (f.id === 'authForm') await store.signIn(email, password);
+    else if (f.id === 'resetForm') { await store.sendReset(email); S.authMsg = 'If there’s an account for ' + email + ', a reset link is on its way.'; }
+    else if (f.id === 'pwForm') { await store.setPassword(password); S.authView = 'in'; history.replaceState(null, '', location.pathname); afterSignIn({ user: S.user }); return; }
+  } catch (e) { S.authErr = errText(e); }
+  render();
+}
+async function setupSubmit(f, fd) {
+  S.authErr = '';
+  const btn = f.querySelector('button.btn'); if (btn) btn.disabled = true;
+  try {
+    if (f.id === 'joinForm') await store.joinHousehold(String(fd.get('code') || '').trim());
+    else await store.createHousehold(String(fd.get('name') || '').trim(), S.members);
+    const hh = await store.myHousehold();
+    if (hh) { await openHousehold(hh); if (f.id === 'createForm') { location.hash = '#family'; toast('Family created. Change the names, then share the invite code.'); } return; }
+  } catch (e) { S.authErr = errText(e); }
+  render();
+}
+document.addEventListener('submit', (e) => {
+  const f = e.target; if (f.id === 'dform') return; e.preventDefault(); const fd = new FormData(f);
+  if (['authForm', 'resetForm', 'pwForm'].includes(f.id)) { authSubmit(f, fd); return; }
+  if (['joinForm', 'createForm'].includes(f.id)) { setupSubmit(f, fd); return; }
+  if (f.id === 'addTodo') { const w = fd.get('who'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), list: fd.get('list') || 'Home', who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
+  if (f.id === 'addRem') { const w = fd.get('who'); put('reminders', { id: uid(), text: String(fd.get('text')).trim(), who: w && w !== 'all' ? [w] : [], date: fd.get('date') || '', time: fd.get('time') || '', done: false }); document.activeElement.blur(); render(); $('view').querySelector('#addRem [name=text]')?.focus(); }
+  if (f.id === 'mailForm') { const q = String(fd.get('q') || '').trim() || MAILQ_DEF; S.mailQ = q; try { localStorage.setItem('fh-mailq', q); } catch (x) {} document.activeElement.blur(); S.mail = { items: null, at: 0 }; refreshGoogle(); render(); }
+  if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }
+});
+function route() { const h = location.hash.slice(1); S.view = VIEWS[h] ? h : 'today'; render(); }
+window.addEventListener('hashchange', route);
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+tick(); route(); initStore(); refreshGoogle(); applyWake();

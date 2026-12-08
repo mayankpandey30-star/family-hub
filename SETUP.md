@@ -1,0 +1,137 @@
+# Setting up Family Hub
+
+This guide gets the family command center running at its own web address, with a login for each
+grown-up, shared lists that update live on every phone and the wall tablet, and (optionally) your
+Google Calendar and Gmail shown read-only.
+
+You don't need to write any code. Everything below is clicking through websites, and every service
+used is free for a family-sized app. Allow about 45 minutes for steps 1 to 4, and another 30 for
+Google in step 5.
+
+| Step | What it gives you | Account needed |
+| --- | --- | --- |
+| 1. Supabase | The family's shared data and logins | Sign in with GitHub |
+| 2. Vercel | The web address the app lives at | Sign in with GitHub |
+| 3. Connect them | Logins work and emails link back to the app | – |
+| 4. Invite the family, install on phones and tablet | – | – |
+| 5. Google Calendar and Gmail (optional) | Your Google events and school emails on the Today page | Your Google account |
+
+> Website menus change from time to time. If a button has moved, look for the words in quotes nearby.
+
+---
+
+## 1. Supabase: the family's shared data and logins
+
+1. Go to **supabase.com**, choose **Start your project**, and sign in with GitHub.
+2. Choose **New project**. Give it a name like `family-hub`, make up a strong database password
+   (save it in your password manager, you won't need it day to day), and pick the region
+   **London** (or the closest to you). Press **Create new project** and wait a minute or two.
+3. In the left sidebar open **SQL Editor**, then **New query**.
+4. Open the file [`supabase/schema.sql`](supabase/schema.sql) in this repository, press the
+   **copy** button, paste it into the Supabase query box, and press **Run**. It should say
+   "Success. No rows returned".
+5. Open **Project Settings** (the cog), then **API Keys** (or **Data API**). Keep this tab open: you'll
+   copy two things from it in step 2:
+   - the **Project URL** (looks like `https://abcd1234.supabase.co`)
+   - the **anon public** key, or on newer projects the **publishable** key (starts with `sb_publishable_`).
+     Both are safe to put in a website. **Never** use the `service_role` or **secret** key.
+
+## 2. Vercel: put the app on the web
+
+1. Go to **vercel.com** and sign up with GitHub (the free **Hobby** plan is fine).
+2. Choose **Add New… → Project**, find **family-hub** in the list and press **Import**.
+   If it isn't listed, choose **Adjust GitHub App Permissions** and allow Vercel to see that repository.
+3. Vercel will spot that it's a **Vite** app. Leave the build settings as they are.
+4. Open **Environment Variables** and add these two (name on the left, value on the right):
+   - `VITE_SUPABASE_URL` = the Project URL from step 1.5
+   - `VITE_SUPABASE_ANON_KEY` = the anon/publishable key from step 1.5
+5. Press **Deploy**. After a minute you'll get an address like `family-hub-xyz.vercel.app`. That's your app.
+   You can choose a nicer name later in **Settings → Domains**.
+
+Whenever a change is merged into the `main` branch on GitHub, Vercel updates the app by itself.
+If you ever change an environment variable, go to **Deployments**, open the ⋯ menu on the newest one,
+and choose **Redeploy** so the change takes effect.
+
+## 3. Connect Supabase to your new address
+
+Back in Supabase:
+
+1. Open **Authentication → URL Configuration**.
+2. Set **Site URL** to your Vercel address, for example `https://family-hub-xyz.vercel.app`.
+3. Under **Redirect URLs** press **Add URL** and add the same address followed by `/**`
+   (for example `https://family-hub-xyz.vercel.app/**`). Save.
+
+This makes the "confirm your email" and "reset password" emails open your app.
+
+## 4. Invite the family and install it
+
+1. Open your app address and choose **Create an account**. Supabase emails a confirmation link;
+   open it, then sign in.
+2. Choose **First one here? → Start our family**. You'll land on the **Family** tab: change the
+   placeholder names, pick a colour for each person and press **Save family**.
+3. The Family tab shows an **invite code**. Send the other grown-up the app link and the code. They create
+   their own account, choose **Joining your family?** and type the code. Kids don't need logins to appear
+   on the calendar; give an older child a login only if you'd like them to tick off their own to-dos.
+4. **Once everyone has joined**, stop strangers from creating accounts: in Supabase open
+   **Authentication → Sign In / Providers** and turn off **Allow new users to sign up**. (Strangers could
+   never see your family's data anyway, but this keeps things tidy.)
+
+**Install on phones:**
+- iPhone or iPad: open the app in **Safari**, tap **Share**, then **Add to Home Screen**.
+- Android: open it in **Chrome**, tap the **⋮** menu, then **Install app** (or **Add to Home screen**).
+
+**Wall tablet:** install it as above and sign in. On the **Family** tab tick **Keep the screen on**,
+and in the tablet's own settings set auto-lock to **Never** and plug it in. The app refreshes the family
+data by itself.
+
+## 5. Google Calendar and Gmail (optional, read only)
+
+The app asks Google only for **read-only** permission. It can see calendar events and email
+subjects, but it cannot create, change, send or delete anything. Each person connects their own Google
+account on their own device, and nothing from Google is saved in the shared family data.
+
+1. Go to **console.cloud.google.com** and sign in with your Google account. Accept the terms if asked.
+2. At the top, open the project picker and choose **New project**. Name it `Family Hub` and press **Create**.
+   Make sure it's selected in the picker afterwards.
+3. Turn on the two Google services: open **APIs & Services → Library**, search for **Google Calendar API**,
+   open it and press **Enable**. Do the same for **Gmail API**.
+4. Open **Google Auth Platform** (sometimes shown as **OAuth consent screen**) and press **Get started**:
+   - App name `Family Hub`, your email as the support and contact email.
+   - Audience: **External**.
+   - Agree and **Create**.
+5. Still in Google Auth Platform:
+   - **Audience → Test users → Add users**: add the Gmail address of each family member who will
+     connect Google. Only these people can connect while the app is in "Testing", which is what we want.
+   - **Data Access → Add or remove scopes**: tick `.../auth/calendar.readonly` and `.../auth/gmail.readonly`, then **Update** and **Save**.
+6. **Clients → Create client**:
+   - Application type: **Web application**, name `Family Hub web`.
+   - **Authorised JavaScript origins → Add URI**: your Vercel address, e.g. `https://family-hub-xyz.vercel.app`
+     (no slash at the end).
+   - Press **Create** and copy the **Client ID** (ends in `.apps.googleusercontent.com`).
+     You don't need the client secret.
+7. In Vercel, add one more environment variable, `VITE_GOOGLE_CLIENT_ID` = that Client ID, then **Redeploy** (see step 2).
+8. Open the app, press **Connect Google** on the Today page, and pick your account. Google will warn
+   that the app **isn't verified**: that's expected for a private family app. Choose **Continue**, and
+   allow the read-only access it lists.
+9. On the **Family** tab, tick which calendars to show and say whose each one is, so the colours and
+   person filter work.
+
+**Good to know:** Google's read-only access from a web page lasts about an hour at a time. When it runs
+out, the app shows a **Refresh Google** button; one tap brings it back. Your own family events, to-dos
+and reminders are never affected. Keeping Google connected all day on the wall tablet without a tap is a
+planned improvement.
+
+---
+
+## Trying it without any setup
+
+If you open the app before doing steps 1 to 3 it runs in **try-it-out mode**: everything works, but it's saved
+only in that one browser and isn't shared. The banner at the top says so.
+
+## Running it on your own computer (for developers)
+
+```bash
+npm install
+cp .env.example .env.local   # fill in the values, or leave them empty for try-it-out mode
+npm run dev
+```
