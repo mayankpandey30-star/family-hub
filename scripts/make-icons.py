@@ -3,7 +3,7 @@ from PIL import Image, ImageDraw
 import os
 OUT = os.path.join(os.path.dirname(__file__), '..', 'public', 'icons')
 os.makedirs(OUT, exist_ok=True)
-SUN, INK = (255, 210, 63), (25, 26, 31)
+SUN, INK = (21, 23, 28), (246, 246, 244)
 PEOPLE = [(47, 111, 222), (214, 51, 108), (15, 155, 142), (232, 120, 12)]
 
 def icon(size, safe):
