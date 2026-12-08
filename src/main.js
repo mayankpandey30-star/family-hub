@@ -147,8 +147,8 @@ function gEventsOn(d) { const k = ymd(d); const out = [], seen = new Set(); for 
 function gPrompt(what) {
   const g = S.g;
   if (g.state === 'off') return '<p class="note">Google ' + what + ' isn’t set up for this app yet. SETUP.md, step 5, explains how.</p>';
-  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads, and only on this device. <button class="btn small" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
-  if (g.state === 'expired') return '<p class="note">Google needs a quick tap to keep showing your ' + what + '. <button class="btn small" data-gconnect="1">Refresh Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads, and only on this device. <button class="btn small ghost" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'expired') return '<p class="note">Google needs a quick tap to keep showing your ' + what + '. <button class="btn small ghost" data-gconnect="1">Refresh Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'err') return '<p class="note">Couldn’t load Google ' + what + ' just now: ' + esc(g.msg) + ' <button class="btn small ghost" data-gretry="1">Try again</button></p>';
   return '';
 }
@@ -190,8 +190,8 @@ function tick() { const n = new Date(); $('dayName').textContent = DOW[n.getDay(
 let lastDay = ymd(new Date());
 setInterval(() => { tick(); const d = ymd(new Date()); if (d !== lastDay) { lastDay = d; render(); } }, 15000);
 function renderChips() {
-  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '"><span class="av" style="background:var(--fam)">★</span>Everyone</button>' +
-    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span>' + esc(m.name) + '</button>').join('');
+  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '"><span class="dot" style="background:var(--fam)"></span>Everyone</button>' +
+    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('');
 }
 
 /* ---------- sign in and family setup ---------- */
@@ -217,7 +217,7 @@ function evRow(e, d, now) {
   const today = ymd(d) === ymd(new Date()); let cls = 'ev';
   if (today && e.time) { const nm = now.getHours() * 60 + now.getMinutes(); const [sh, sm] = e.time.split(':').map(Number); const st = sh * 60 + sm; let en = st + 60; if (e.end) { const [eh, em] = e.end.split(':').map(Number); en = eh * 60 + em; } if (nm >= en) cls += ' past'; else if (nm >= st) cls += ' now'; }
   const act = e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"';
-  return '<li class="' + cls + '" ' + act + ' tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' ? '<span>↻ ' + esc(e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
+  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' ? '<span>↻ ' + esc(e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
 }
 function todoItem(t) {
   const due = t.due ? '<span class="meta' + (!t.done && t.due < ymd(new Date()) ? ' late' : '') + '">' + esc(fmtD(t.due)) + '</span>' : '';
@@ -232,12 +232,12 @@ const remSort = (a, b) => ((a.date || '9') + (a.time || '')).localeCompare((b.da
 function vToday() {
   const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
   const evs = eventsOn(d);
-  let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 style="margin:18px 0 4px">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
+  let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 class="daylabel">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
   const rems = S.reminders.filter((r) => !r.done && forWho(r) && (!r.date || r.date <= ymd(addDays(d, 1)))).sort(remSort);
   const todos = S.todos.filter((t) => !t.done && forWho(t)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 10);
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() +
-    (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing on the calendar today.</p>') +
-    (soon ? '<div style="margin-top:12px">' + soon + '</div>' : '') + '</section>' +
+    (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
+    (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
     '<aside><section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
@@ -247,7 +247,7 @@ function vWeek() {
   let cols = ''; for (let i = 0; i < 7; i++) {
     const d = addDays(start, i), k = ymd(d); const l = eventsOn(d);
     cols += '<div class="wd' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span><button class="x" data-new="events" data-date="' + k + '" aria-label="Add event on ' + esc(fmtD(k)) + '">+</button></h3>' +
-      l.map((e) => '<button class="we" ' + (e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"') + '><small><span class="dot" style="background:' + esc(firstColor(e)) + '"></span>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') + '</div>';
+      l.map((e) => '<button class="we" style="--c:' + esc(firstColor(e)) + '" ' + (e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"') + '><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') + '</div>';
   }
   const end = addDays(start, 6);
   return '<div class="sechead"><h2>' + MON[start.getMonth()] + ' ' + start.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-wk="-1">← Prev</button><button class="btn small ghost" data-wk="0">This week</button><button class="btn small ghost" data-wk="1">Next →</button><button class="btn small" data-new="events" data-date="' + ymd(S.weekOff ? start : base) + '">+ Event</button></div></div>' + calNote() + '<div class="week">' + cols + '</div>';
