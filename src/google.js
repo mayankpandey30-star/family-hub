@@ -3,7 +3,10 @@
 // read-only permission (calendar.readonly, gmail.readonly), so it cannot change, send or delete anything.
 // Nothing from Google is stored in the shared family data; it stays in this browser.
 
-export const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+// A Google OAuth client ID is public (it appears in every sign-in page), so it can live in the code.
+// VITE_GOOGLE_CLIENT_ID overrides it, e.g. for a different Google Cloud project.
+const DEFAULT_CLIENT_ID = '192840187400-333ehmekf9kqluj5vulm06f87ikp5n25.apps.googleusercontent.com';
+export const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || DEFAULT_CLIENT_ID;
 const SCOPES = [
   'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/gmail.readonly',
