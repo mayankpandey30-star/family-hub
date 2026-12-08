@@ -341,7 +341,9 @@ function gcalBox(o) {
   if (o.gcal) return '<p class="note">Also in Google Calendar. Changes here don’t update it' + (o.gcal.link && o.gcal.link.startsWith('https://') ? ': <a href="' + esc(o.gcal.link) + '" target="_blank" rel="noopener">open it in Google</a>' : '') + '.</p>';
   if (!G.configured()) return '';
   const cal = addTargetCal();
-  return '<label class="switch"><input type="checkbox" name="addg" value="1"> Also add to Google Calendar' + (cal ? ' (' + esc(cal.summary) + ')' : '') + '</label>';
+  // Ticked by default for new events on a device that has connected Google; never for existing ones.
+  const on = cur && cur.isNew && G.wasConnected();
+  return '<label class="switch"><input type="checkbox" name="addg" value="1"' + (on ? ' checked' : '') + '> Also add to Google Calendar' + (cal ? ' (' + esc(cal.summary) + ')' : '') + '</label>';
 }
 function openDlg(c, obj, isNew) {
   cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
