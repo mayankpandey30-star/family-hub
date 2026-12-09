@@ -252,7 +252,7 @@ function vToday() {
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside><section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
+    '<aside>' + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') + '<section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
     (todayChores(d).length ? '<section class="sec panel"><div class="sechead"><h2>Chores today</h2><a class="btn small ghost" href="#chores" style="text-decoration:none;display:inline-flex;align-items:center">This week</a></div><ul class="items">' + todayChores(d).map((c) => choreBox(c, d)).join('') + '</ul></section>' : '') +
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
@@ -350,6 +350,46 @@ function vChores() {
     '<section class="panel sec" style="margin-top:16px"><h3 style="margin-bottom:6px">All chores</h3><ul class="items">' + all.map((c) => '<li class="it"><span class="tx" data-edit="events" data-id="' + esc(c.id) + '">' + esc(c.title) + '<span class="sn">' + esc(choreSched(c)) + '</span></span></li>').join('') + '</ul></section>';
 }
 
+/* ---------- meals: recipes (type recipe) and one dinner per day (type meal, id meal-YYYY-MM-DD) ---------- */
+const recipes = () => S.events.filter((e) => e.type === 'recipe').sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+const mealOn = (d) => S.events.find((e) => e.id === 'meal-' + ymd(d));
+const mealRecipe = (m) => (m && m.recipe ? S.events.find((e) => e.id === m.recipe) : null);
+const mealName = (m) => (m ? (mealRecipe(m)?.title || m.title || '') : '');
+const ingList = (r) => String(r?.ingredients || '').split('\n').map((x) => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean);
+const tagList = (r) => String(r?.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
+let mealOff = 0, recipeTag = '';
+function weekIngredients(mon) {
+  const out = [], seen = new Set();
+  for (let i = 0; i < 7; i++) for (const x of ingList(mealRecipe(mealOn(addDays(mon, i))))) { const k = x.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(x); } }
+  return out;
+}
+function addWeekToGroceries(mon) {
+  const have = new Set(S.todos.filter((t) => !t.done && (t.list || 'Home') === 'Groceries').map((t) => String(t.text).toLowerCase()));
+  const add = weekIngredients(mon).filter((x) => !have.has(x.toLowerCase())).map((x) => ({ id: uid(), text: x, list: 'Groceries', who: [], due: '', done: false, created: Date.now() }));
+  if (!add.length) { toast('Groceries already has everything for this week.'); return; }
+  add.forEach((t) => put('todos', t));
+  toast('Added ' + add.length + (add.length === 1 ? ' item' : ' items') + ' to Groceries', () => add.forEach((t) => del('todos', t.id)));
+}
+function vMeals() {
+  const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(today), mon = addDays(mondayOf(today), mealOff * 7), end = addDays(mon, 6);
+  const cards = [...Array(7)].map((_, i) => {
+    const d = addDays(mon, i), k = ymd(d), m = mealOn(d), r = mealRecipe(m), nm = mealName(m);
+    return '<div class="wd meal' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span></h3>' +
+      (nm ? '<button class="mealname" data-meal="' + k + '">' + esc(nm) + (r && tagList(r).length ? '<small>' + esc(tagList(r).join(' · ')) + '</small>' : '') + '</button>' + (r?.link ? '<a class="note" href="' + esc(r.link) + '" target="_blank" rel="noopener">Recipe ↗</a>' : '')
+        : '<button class="btn small ghost mealadd" data-meal="' + k + '">Plan dinner</button>') + '</div>';
+  }).join('');
+  const ing = weekIngredients(mon);
+  const tags = [...new Set(recipes().flatMap(tagList))].sort();
+  const rl = recipes().filter((r) => !recipeTag || tagList(r).includes(recipeTag));
+  return '<div class="sechead"><h2>Dinners, ' + MON[mon.getMonth()] + ' ' + mon.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-mwk="-1">← Prev</button><button class="btn small ghost" data-mwk="0">This week</button><button class="btn small ghost" data-mwk="1">Next →</button></div></div>' +
+    '<div class="week">' + cards + '</div>' +
+    '<div class="panel sec groc"><div><h3>Shopping for this week</h3><p class="note">' + (ing.length ? ing.length + ' ingredients from the planned recipes. Anything already on the Groceries list is skipped.' : 'Plan dinners from your recipes and their ingredients will collect here.') + '</p></div>' + (ing.length ? '<button class="btn" data-groc="' + ymd(mon) + '">Add to Groceries</button>' : '') + '</div>' +
+    '<div class="sechead" style="margin-top:24px"><h2>Recipes</h2><button class="btn" data-newrecipe="1">+ Recipe</button></div>' +
+    (tags.length ? '<div class="chips" style="margin:0 0 12px">' + ['', ...tags].map((t) => '<button class="chip" data-rtag="' + esc(t) + '" aria-pressed="' + (recipeTag === t) + '">' + esc(t || 'All') + '</button>').join('') + '</div>' : '') +
+    (rl.length ? '<div class="lists">' + rl.map((r) => '<button class="panel recipe" data-edit="events" data-id="' + esc(r.id) + '"><h3>' + esc(r.title) + '</h3><p class="note">' + ingList(r).length + ' ingredients' + (tagList(r).length ? ' · ' + esc(tagList(r).join(', ')) : '') + '</p></button>').join('') + '</div>'
+      : '<div class="panel"><p class="empty">No recipes yet. Add the family favourites with their ingredients, then plan them into the week.</p></div>');
+}
+
 function vSchool() {
   const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
   const bl = breaks(), cur = breakOn(d), next = bl.find((b) => b.start > td);
@@ -398,7 +438,7 @@ function vBoard() {
     const g = S.g.state === 'expired' || S.g.state === 'err' || (S.g.state === 'idle' && G.configured()) ? '<div class="b-note">' + calNote() + '</div>' : '';
     return '<div class="board"><header class="b-head"><div><div class="b-dow">' + DOW[now.getDay()] + '</div><div class="b-date">' + now.getDate() + ' ' + now.toLocaleDateString(undefined, { month: 'long' }) + (breakTag(d) ? ' <span class="htag">' + esc(breakTag(d)) + '</span>' : '') + '</div></div><div class="b-clock" id="bclock">' + esc(now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</div></header>' +
       '<div class="b-legend">' + legend + '</div>' +
-      '<div class="b-grid"><section class="b-today"><h2>Today</h2>' + todayHTML + '</section><div class="b-next">' + next + '</div></div>' + g +
+      '<div class="b-grid"><section class="b-today"><h2>Today</h2>' + todayHTML + (mealName(mealOn(d)) ? '<p class="b-dinner"><span>Dinner</span>' + esc(mealName(mealOn(d))) + '</p>' : '') + '</section><div class="b-next">' + next + '</div></div>' + g +
       '<div class="b-ctl">' + (document.fullscreenEnabled ? '<button type="button" class="btn small ghost" data-fs="1">' + (document.fullscreenElement ? 'Leave full screen' : 'Full screen') + '</button>' : '') + '<a class="btn small ghost" href="#today">Exit board view</a></div></div>';
   } finally { S.who = keep; }
 }
@@ -435,7 +475,7 @@ async function applyWake() {
 }
 document.addEventListener('visibilitychange', applyWake);
 
-const VIEWS = { today: vToday, week: vWeek, school: vSchool, chores: vChores, todos: vTodos, reminders: vRem, family: vFamily, board: vBoard };
+const VIEWS = { today: vToday, week: vWeek, school: vSchool, chores: vChores, meals: vMeals, todos: vTodos, reminders: vRem, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -453,9 +493,11 @@ function render() {
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew) {
-  cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'chore' ? 'chore' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'chore' ? 'chore' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
-  if (o.type === 'chore') h += '<label for="f_t">Chore</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><div class="row2"><div><label for="f_r">How often</label><select id="f_r" name="repeat">' + CHORE_REPEATS.map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'daily') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_y">Day (if once a week)</label><select id="f_y" name="day">' + [1, 2, 3, 4, 5, 6, 0].map((n) => '<option value="' + n + '"' + (+(o.day ?? 6) === n ? ' selected' : '') + '>' + DOW[n] + '</option>').join('') + '</select></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if anyone can do it.') + '<label class="switch"><input type="checkbox" name="rotate"' + (o.rotate ? ' checked' : '') + '> Take turns each week (when more than one person is picked)</label>';
+  if (o.type === 'recipe') h += '<label for="f_t">Name</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_i">Ingredients (one per line)</label><textarea id="f_i" name="ingredients" rows="7">' + esc(o.ingredients) + '</textarea><label for="f_k">Link (optional)</label><input id="f_k" name="link" type="url" value="' + esc(o.link) + '" placeholder="https://"><label for="f_g">Tags (optional, comma separated)</label><input id="f_g" name="tags" value="' + esc(o.tags) + '" placeholder="Quick, Vegetarian"><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
+  else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="Takeaway, leftovers, eating out…"><p class="note">Leave both empty to clear this day.</p>';
+  else if (o.type === 'chore') h += '<label for="f_t">Chore</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><div class="row2"><div><label for="f_r">How often</label><select id="f_r" name="repeat">' + CHORE_REPEATS.map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'daily') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_y">Day (if once a week)</label><select id="f_y" name="day">' + [1, 2, 3, 4, 5, 6, 0].map((n) => '<option value="' + n + '"' + (+(o.day ?? 6) === n ? ' selected' : '') + '>' + DOW[n] + '</option>').join('') + '</select></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if anyone can do it.') + '<label class="switch"><input type="checkbox" name="rotate"' + (o.rotate ? ' checked' : '') + '> Take turns each week (when more than one person is picked)</label>';
   else if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
     '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + REPEATS.map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + picks;
@@ -467,6 +509,8 @@ df.addEventListener('submit', (e) => {
   e.preventDefault(); if (!cur) return; const fd = new FormData(df); const o = { ...cur.obj };
   for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
   o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
+  if (o.type === 'meal' && o.recipe) o.title = '';
+  if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   if (o.type === 'chore') { o.rotate = fd.has('rotate'); o.day = +o.day; o.done = o.done || {}; if (o.rot == null) o.rot = chores().filter((x) => x.rotate && x.id !== o.id).length; }
   put(cur.c, o); dlg.close(); cur = null;
 });
@@ -475,7 +519,7 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newchore],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newchore],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
@@ -495,6 +539,11 @@ document.addEventListener('click', (e) => {
   if (t.dataset.edit) { const o = S[t.dataset.edit].find((x) => x.id === t.dataset.id); if (o) openDlg(t.dataset.edit, o, false); return; }
   if (t.dataset.del) { del(t.dataset.del, t.dataset.id); return; }
   if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
+  if (t.dataset.newrecipe) { openDlg('events', { id: uid(), type: 'recipe', title: '', ingredients: '', link: '', tags: '', notes: '' }, true); return; }
+  if (t.dataset.meal) { const k = t.dataset.meal, ex = mealOn(parse(k)); openDlg('events', ex || { id: 'meal-' + k, type: 'meal', date: k, recipe: '', title: '' }, !ex); return; }
+  if (t.dataset.mwk) { const v = +t.dataset.mwk; mealOff = v === 0 ? 0 : mealOff + v; render(); return; }
+  if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
+  if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
   if (t.dataset.newchore) { openDlg('events', { id: uid(), type: 'chore', title: '', repeat: 'daily', day: 6, who: S.who === 'all' ? [] : [S.who], rotate: false, done: {} }, true); return; }
   if (t.dataset.delbreak) { const all = termsRec()?.breaks || []; const gone = all.find((b) => b.start + '|' + (b.name || '') === t.dataset.delbreak); if (!gone) return; saveBreaks(all.filter((b) => b !== gone)); toast('Removed “' + (gone.name || 'holiday') + '”', () => saveBreaks([...(termsRec()?.breaks || []), gone])); return; }
   if (t.dataset.clear) { const l = t.dataset.clear; const gone = S.todos.filter((x) => (x.list || 'Home') === l && x.done && forWho(x)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
