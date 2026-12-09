@@ -186,9 +186,9 @@ const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat
 const optMembers = (sel, allLabel) => '<option value="all"' + (sel === 'all' || !sel ? ' selected' : '') + '>' + allLabel + '</option>' + S.members.map((m) => '<option value="' + esc(m.id) + '"' + (sel === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('');
 
 /* ---------- header ---------- */
-function tick() { const n = new Date(); $('dayName').textContent = DOW[n.getDay()]; $('dateLine').textContent = n.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }); $('clock').textContent = n.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+function tick() { const n = new Date(); $('dayName').textContent = DOW[n.getDay()]; $('dateLine').textContent = n.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }); $('clock').textContent = n.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); const bc = $('bclock'); if (bc) bc.textContent = $('clock').textContent; }
 let lastDay = ymd(new Date());
-setInterval(() => { tick(); const d = ymd(new Date()); if (d !== lastDay) { lastDay = d; render(); } }, 15000);
+setInterval(() => { tick(); const d = ymd(new Date()); if (d !== lastDay || S.view === 'board') { lastDay = d; render(); } }, 15000);
 function renderChips() {
   $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '"><span class="dot" style="background:var(--fam)"></span>Everyone</button>' +
     S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('');
@@ -275,6 +275,35 @@ function vFamily() {
     '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button></div></form>' +
     accountSettings() + calSettings() + deviceSettings();
 }
+/* ---------- board view: big, read-only calendar for a wall screen ---------- */
+function vBoard() {
+  const keep = S.who; S.who = 'all';
+  try {
+    const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), nm = now.getHours() * 60 + now.getMinutes();
+    const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+    const state = (e) => { if (!e.time) return ''; const st = mins(e.time), en = e.end ? mins(e.end) : st + 60; return nm >= en ? ' past' : nm >= st ? ' now' : ''; };
+    const names = (e) => { const a = whoArr(e); return a.length ? a.map((id) => esc(mem(id)?.name || '')).filter(Boolean).join(', ') : 'Everyone'; };
+    const today = eventsOn(d);
+    const todayHTML = today.length ? '<ul class="b-list">' + today.map((e) => '<li class="b-ev' + state(e) + '" style="--c:' + esc(firstColor(e)) + '"><span class="b-t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</span><span class="b-what">' + esc(e.title) + '<small>' + names(e) + '</small></span></li>').join('') + '</ul>' : '<p class="b-free">Nothing on the calendar today.</p>';
+    let next = '';
+    for (let i = 1; i <= 6; i++) {
+      const dd = addDays(d, i), l = eventsOn(dd);
+      next += '<section class="b-day"><h3>' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + ' <span>' + dd.getDate() + ' ' + MON[dd.getMonth()] + '</span></h3>' +
+        (l.length ? '<ul>' + l.slice(0, 5).map((e) => '<li style="--c:' + esc(firstColor(e)) + '"><span class="b-t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</span><span class="b-what">' + esc(e.title) + '</span></li>').join('') + (l.length > 5 ? '<li class="b-more">+ ' + (l.length - 5) + ' more</li>' : '') + '</ul>' : '<p class="b-free">Free</p>') + '</section>';
+    }
+    const legend = '<span><span class="dot" style="background:var(--fam)"></span>Everyone</span>' + S.members.map((m) => '<span><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</span>').join('');
+    const g = S.g.state === 'expired' || S.g.state === 'err' || (S.g.state === 'idle' && G.configured()) ? '<div class="b-note">' + calNote() + '</div>' : '';
+    return '<div class="board"><header class="b-head"><div><div class="b-dow">' + DOW[now.getDay()] + '</div><div class="b-date">' + now.getDate() + ' ' + now.toLocaleDateString(undefined, { month: 'long' }) + '</div></div><div class="b-clock" id="bclock">' + esc(now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</div></header>' +
+      '<div class="b-legend">' + legend + '</div>' +
+      '<div class="b-grid"><section class="b-today"><h2>Today</h2>' + todayHTML + '</section><div class="b-next">' + next + '</div></div>' + g +
+      '<div class="b-ctl">' + (document.fullscreenEnabled ? '<button type="button" class="btn small ghost" data-fs="1">' + (document.fullscreenElement ? 'Leave full screen' : 'Full screen') + '</button>' : '') + '<a class="btn small ghost" href="#today">Exit board view</a></div></div>';
+  } finally { S.who = keep; }
+}
+let idleT = null;
+function boardActive() { document.body.classList.remove('b-idle'); clearTimeout(idleT); if (S.view === 'board') idleT = setTimeout(() => document.body.classList.add('b-idle'), 4000); }
+['pointermove', 'pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, boardActive, { passive: true }));
+document.addEventListener('fullscreenchange', () => { if (S.view === 'board') render(); });
+
 function accountSettings() {
   if (S.mode !== 'db') return '<div class="sechead" style="margin-top:32px"><h2>Sharing</h2></div><p class="note">Changes are saved in this browser only right now. Follow SETUP.md to turn on family logins so everyone shares the same calendar and lists.</p>';
   return '<div class="sechead" style="margin-top:32px"><h2>Invite your family</h2></div><div class="panel"><p class="note">Send everyone the link to this app. They create an account, choose “Joining your family?” and type this code:</p><p class="code">' + esc(S.hh.invite_code) + '</p><p class="note">Signed in as ' + esc(S.user?.email) + ' · ' + esc(S.hh.name) + '. <button class="linkish" data-signout="1">Sign out</button></p></div>';
@@ -297,15 +326,17 @@ let wakeWanted = false, wakeLock = null;
 try { wakeWanted = localStorage.getItem('fh-wake') === '1'; } catch (e) {}
 async function applyWake() {
   if (!('wakeLock' in navigator)) return;
-  if (wakeWanted && !wakeLock && !document.hidden) { try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch (e) {} }
-  if (!wakeWanted && wakeLock) { try { await wakeLock.release(); } catch (e) {} wakeLock = null; }
+  const want = wakeWanted || S.view === 'board';
+  if (want && !wakeLock && !document.hidden) { try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch (e) {} }
+  if (!want && wakeLock) { try { await wakeLock.release(); } catch (e) {} wakeLock = null; }
 }
 document.addEventListener('visibilitychange', applyWake);
 
-const VIEWS = { today: vToday, week: vWeek, todos: vTodos, reminders: vRem, family: vFamily };
+const VIEWS = { today: vToday, week: vWeek, todos: vTodos, reminders: vRem, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
+  document.body.classList.toggle('boardmode', !out && S.view === 'board');
   if (S.mode === 'loading') return;
   if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
   renderChips();
@@ -338,6 +369,7 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
   const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
@@ -402,7 +434,11 @@ document.addEventListener('submit', (e) => {
   if (f.id === 'mailForm') { const q = String(fd.get('q') || '').trim() || MAILQ_DEF; S.mailQ = q; try { localStorage.setItem('fh-mailq', q); } catch (x) {} document.activeElement.blur(); S.mail = { items: null, at: 0 }; refreshGoogle(); render(); }
   if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }
 });
-function route() { const h = location.hash.slice(1); S.view = VIEWS[h] ? h : 'today'; render(); }
+function route() {
+  const h = location.hash.slice(1); S.view = VIEWS[h] ? h : 'today';
+  if (S.view !== 'board' && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  render(); applyWake(); boardActive(); window.scrollTo(0, 0);
+}
 window.addEventListener('hashchange', route);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
