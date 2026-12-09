@@ -257,12 +257,22 @@ function vToday() {
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
 }
+/* weekly planner: dinner, chores and what's due, under each day's events */
+function planExtras(d, k) {
+  const ml = mealName(mealOn(d));
+  const ch = chores().filter((c) => choreDue(c, d) && choreForWho(c, d));
+  const due = S.todos.filter((t) => t.due === k && forWho(t)).map((t) => ['todos', t, t.text]).concat(S.reminders.filter((r) => r.date === k && forWho(r)).map((r) => ['reminders', r, r.text]));
+  let h = '<div class="wplan"><div class="wsec"><span class="wlab">Dinner</span><button class="wdin' + (ml ? '' : ' empty') + '" data-meal="' + k + '">' + (ml ? esc(ml) : 'Plan dinner') + '</button></div>';
+  if (ch.length) h += '<div class="wsec"><span class="wlab">Chores</span>' + ch.map((c) => { const w = choreWho(c, d), m = mem(w), x = choreDone(c, d); return '<label class="cb' + (x ? ' on' : '') + '"><input type="checkbox" data-chore="' + esc(c.id) + '" data-key="' + esc(choreKey(c, d)) + '" data-by="' + esc(w) + '"' + (x ? ' checked' : '') + '><span>' + (m ? '<i class="dot" style="background:' + esc(m.color) + '" title="' + esc(m.name) + '"></i>' : '') + esc(c.title) + '</span></label>'; }).join('') + '</div>';
+  if (due.length) h += '<div class="wsec"><span class="wlab">Due</span>' + due.map(([c, o, tx]) => '<label class="cb' + (o.done ? ' on' : '') + '"><input type="checkbox" data-tog="' + c + '" data-id="' + esc(o.id) + '"' + (o.done ? ' checked' : '') + '><span>' + esc(tx) + '</span></label>').join('') + '</div>';
+  return h + '</div>';
+}
 function vWeek() {
   const n = new Date(), base = new Date(n.getFullYear(), n.getMonth(), n.getDate()); const start = addDays(base, -((base.getDay() + 6) % 7) + S.weekOff * 7); const td = ymd(base);
   let cols = ''; for (let i = 0; i < 7; i++) {
     const d = addDays(start, i), k = ymd(d); const l = eventsOn(d);
     cols += '<div class="wd' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span><button class="x" data-new="events" data-date="' + k + '" aria-label="Add event on ' + esc(fmtD(k)) + '">+</button></h3>' + (breakTag(d) ? '<span class="htag">' + esc(breakTag(d)) + '</span>' : '') +
-      l.map((e) => '<button class="we" style="--c:' + esc(firstColor(e)) + '" ' + (e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"') + '><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') + '</div>';
+      l.map((e) => '<button class="we" style="--c:' + esc(firstColor(e)) + '" ' + (e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"') + '><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') + planExtras(d, k) + '</div>';
   }
   const end = addDays(start, 6);
   return '<div class="sechead"><h2>' + MON[start.getMonth()] + ' ' + start.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-wk="-1">← Prev</button><button class="btn small ghost" data-wk="0">This week</button><button class="btn small ghost" data-wk="1">Next →</button><button class="btn small" data-new="events" data-date="' + ymd(S.weekOff ? start : base) + '">+ Event</button></div></div>' + calNote() + '<div class="week">' + cols + '</div>';
