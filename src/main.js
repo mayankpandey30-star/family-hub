@@ -173,13 +173,27 @@ const whoArr = (x) => Array.isArray(x.who) ? x.who : (x.who && x.who !== 'all' ?
 const forWho = (x) => S.who === 'all' || whoArr(x).length === 0 || whoArr(x).includes(S.who);
 function whoTags(x) { const a = whoArr(x); if (!a.length) return '<span><span class="dot" style="background:var(--fam)"></span>Everyone</span>'; return a.map((id) => { const m = mem(id); return m ? '<span><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</span>' : ''; }).join(''); }
 function firstColor(x) { const m = mem(whoArr(x)[0]); return m ? m.color : 'var(--fam)'; }
+/* ---------- school: term dates live in one settings record (kind events, type terms) ---------- */
+const REPEATS = [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['schoolday', 'School days (term time)'], ['termweekly', 'Weekly in term time']];
+const REPEAT_LABEL = { daily: 'daily', weekdays: 'weekdays', weekly: 'weekly', schoolday: 'school days', termweekly: 'weekly in term' };
+const TERM_ID = 'school-terms';
+const termsRec = () => S.events.find((e) => e.id === TERM_ID);
+const breaks = () => (termsRec()?.breaks || []).filter((b) => b && b.start).map((b) => ({ ...b, end: b.end || b.start })).sort((a, b) => a.start.localeCompare(b.start));
+const breakOn = (d) => { const k = ymd(d); return breaks().find((b) => b.start <= k && k <= b.end); };
+const isSchoolRepeat = (e) => e.repeat === 'schoolday' || e.repeat === 'termweekly';
+function saveBreaks(list) { put('events', { ...(termsRec() || {}), id: TERM_ID, type: 'terms', title: 'School term dates', breaks: list }); }
+function breakTag(d) { const b = breakOn(d); return b ? (b.start === b.end ? b.name || 'No school' : (b.name || 'School holiday')) : ''; }
+
 function occurs(e, d) {
+  if (e.type) return false;
   const s = parse(e.date); if (d < s) return false; if (e.until && d > parse(e.until)) return false;
   const r = e.repeat || 'none';
   if (r === 'none') return ymd(d) === e.date;
   if (r === 'daily') return true;
   if (r === 'weekdays') return d.getDay() > 0 && d.getDay() < 6;
   if (r === 'weekly') return d.getDay() === s.getDay();
+  if (r === 'schoolday') return d.getDay() > 0 && d.getDay() < 6 && !breakOn(d);
+  if (r === 'termweekly') return d.getDay() === s.getDay() && !breakOn(d);
   return false;
 }
 const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat(gEventsOn(d)).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
@@ -217,7 +231,7 @@ function evRow(e, d, now) {
   const today = ymd(d) === ymd(new Date()); let cls = 'ev';
   if (today && e.time) { const nm = now.getHours() * 60 + now.getMinutes(); const [sh, sm] = e.time.split(':').map(Number); const st = sh * 60 + sm; let en = st + 60; if (e.end) { const [eh, em] = e.end.split(':').map(Number); en = eh * 60 + em; } if (nm >= en) cls += ' past'; else if (nm >= st) cls += ' now'; }
   const act = e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"';
-  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' ? '<span>↻ ' + esc(e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
+  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' ? '<span>↻ ' + esc(REPEAT_LABEL[e.repeat] || e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
 }
 function todoItem(t) {
   const due = t.due ? '<span class="meta' + (!t.done && t.due < ymd(new Date()) ? ' late' : '') + '">' + esc(fmtD(t.due)) + '</span>' : '';
@@ -235,7 +249,7 @@ function vToday() {
   let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 class="daylabel">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
   const rems = S.reminders.filter((r) => !r.done && forWho(r) && (!r.date || r.date <= ymd(addDays(d, 1)))).sort(remSort);
   const todos = S.todos.filter((t) => !t.done && forWho(t)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 10);
-  return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() +
+  return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
     '<aside><section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
@@ -246,7 +260,7 @@ function vWeek() {
   const n = new Date(), base = new Date(n.getFullYear(), n.getMonth(), n.getDate()); const start = addDays(base, -((base.getDay() + 6) % 7) + S.weekOff * 7); const td = ymd(base);
   let cols = ''; for (let i = 0; i < 7; i++) {
     const d = addDays(start, i), k = ymd(d); const l = eventsOn(d);
-    cols += '<div class="wd' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span><button class="x" data-new="events" data-date="' + k + '" aria-label="Add event on ' + esc(fmtD(k)) + '">+</button></h3>' +
+    cols += '<div class="wd' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span><button class="x" data-new="events" data-date="' + k + '" aria-label="Add event on ' + esc(fmtD(k)) + '">+</button></h3>' + (breakTag(d) ? '<span class="htag">' + esc(breakTag(d)) + '</span>' : '') +
       l.map((e) => '<button class="we" style="--c:' + esc(firstColor(e)) + '" ' + (e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"') + '><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') + '</div>';
   }
   const end = addDays(start, 6);
@@ -275,6 +289,34 @@ function vFamily() {
     '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button></div></form>' +
     accountSettings() + calSettings() + deviceSettings();
 }
+function vSchool() {
+  const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
+  const bl = breaks(), cur = breakOn(d), next = bl.find((b) => b.start > td);
+  const days = (k) => Math.round((parse(k) - d) / 864e5);
+  let status;
+  if (cur) { let back = addDays(parse(cur.end), 1); while (back.getDay() === 0 || back.getDay() === 6 || breakOn(back)) back = addDays(back, 1); status = '<h3>' + esc(cur.name || 'School holiday') + '</h3><p class="note">No school today. Back on ' + esc(fmtD(ymd(back))) + '.</p>'; }
+  else status = '<h3>' + (d.getDay() === 0 || d.getDay() === 6 ? 'Weekend' : 'Term time') + '</h3><p class="note">' + (next ? esc(next.name || 'Next holiday') + (next.start === next.end ? ' on ' : ' starts ') + esc(fmtD(next.start)) + ', in ' + days(next.start) + (days(next.start) === 1 ? ' day.' : ' days.') : 'Add the school holidays below so routines skip them.') + '</p>';
+  const sch = S.events.filter((e) => !e.type && isSchoolRepeat(e));
+  const kids = S.members.filter((m) => /daughter|son|child|kid/i.test(m.role || '') || sch.some((e) => whoArr(e).includes(m.id)));
+  const WD = [1, 2, 3, 4, 5];
+  const onDay = (e, wd) => e.repeat === 'schoolday' || parse(e.date).getDay() === wd;
+  const table = kids.map((m) => {
+    const mine = sch.filter((e) => { const a = whoArr(e); return !a.length || a.includes(m.id); }).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+    return '<section class="panel tt"><div class="sechead"><h3><span class="dot" style="background:' + esc(m.color) + '"></span> ' + esc(m.name) + '</h3><button class="btn small ghost" data-new="events" data-repeat="schoolday" data-for="' + esc(m.id) + '">+ Add</button></div>' +
+      (mine.length ? '<div class="ttgrid">' + WD.map((wd) => '<div><h4>' + DOW[wd].slice(0, 3) + '</h4>' + (mine.filter((e) => onDay(e, wd)).map((e) => '<button class="we" style="--c:' + esc(m.color) + '" data-edit="events" data-id="' + esc(e.id) + '"><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') || '<p class="empty">Nothing extra</p>') + '</div>').join('') + '</div>'
+        : '<p class="empty">No routine yet. Add drop-off, pickup, PE or clubs, and pick “School days” or “Weekly in term time” so they skip the holidays.</p>') + '</section>';
+  }).join('');
+  const upcoming = bl.filter((b) => b.end >= td), past = bl.length - upcoming.length;
+  const bRow = (b) => '<li class="it"><span class="tx">' + esc(b.name || 'School holiday') + '<span class="sn">' + (b.start === b.end ? esc(fmtD(b.start)) : esc(fmtD(b.start)) + ' to ' + esc(fmtD(b.end))) + '</span></span><button class="x" data-delbreak="' + esc(b.start + '|' + (b.name || '')) + '" aria-label="Remove ' + esc(b.name || 'holiday') + '">×</button></li>';
+  return '<div class="sechead"><h2>School</h2><button class="btn" data-new="events" data-repeat="schoolday">+ School routine</button></div>' +
+    '<section class="panel sec">' + status + '</section>' +
+    '<div class="sec">' + (table || '<div class="panel"><p class="empty">Add a role of Daughter or Son on the Family tab to give each child a timetable.</p></div>') + '</div>' +
+    '<section class="panel sec terms"><div class="sechead"><h3>Holidays and INSET days</h3>' + (past ? '<span class="meta">' + past + ' past</span>' : '') + '</div>' +
+    '<p class="note">School routines skip these dates on their own. Leave “To” empty for a single day.</p>' +
+    '<form class="add addbreak" id="addBreak"><input name="name" placeholder="Half term, INSET day…" required aria-label="Name"><input type="date" name="start" required aria-label="From"><input type="date" name="end" aria-label="To (optional)"><button class="btn">Add</button></form>' +
+    (upcoming.length ? '<ul class="items">' + upcoming.map(bRow).join('') + '</ul>' : '<p class="empty">No holidays added yet.</p>') + '</section>';
+}
+
 /* ---------- board view: big, read-only calendar for a wall screen ---------- */
 function vBoard() {
   const keep = S.who; S.who = 'all';
@@ -288,12 +330,12 @@ function vBoard() {
     let next = '';
     for (let i = 1; i <= 6; i++) {
       const dd = addDays(d, i), l = eventsOn(dd);
-      next += '<section class="b-day"><h3>' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + ' <span>' + dd.getDate() + ' ' + MON[dd.getMonth()] + '</span></h3>' +
+      next += '<section class="b-day"><h3>' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + ' <span>' + dd.getDate() + ' ' + MON[dd.getMonth()] + '</span></h3>' + (breakTag(dd) ? '<span class="htag">' + esc(breakTag(dd)) + '</span>' : '') +
         (l.length ? '<ul>' + l.slice(0, 5).map((e) => '<li style="--c:' + esc(firstColor(e)) + '"><span class="b-t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</span><span class="b-what">' + esc(e.title) + '</span></li>').join('') + (l.length > 5 ? '<li class="b-more">+ ' + (l.length - 5) + ' more</li>' : '') + '</ul>' : '<p class="b-free">Free</p>') + '</section>';
     }
     const legend = '<span><span class="dot" style="background:var(--fam)"></span>Everyone</span>' + S.members.map((m) => '<span><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</span>').join('');
     const g = S.g.state === 'expired' || S.g.state === 'err' || (S.g.state === 'idle' && G.configured()) ? '<div class="b-note">' + calNote() + '</div>' : '';
-    return '<div class="board"><header class="b-head"><div><div class="b-dow">' + DOW[now.getDay()] + '</div><div class="b-date">' + now.getDate() + ' ' + now.toLocaleDateString(undefined, { month: 'long' }) + '</div></div><div class="b-clock" id="bclock">' + esc(now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</div></header>' +
+    return '<div class="board"><header class="b-head"><div><div class="b-dow">' + DOW[now.getDay()] + '</div><div class="b-date">' + now.getDate() + ' ' + now.toLocaleDateString(undefined, { month: 'long' }) + (breakTag(d) ? ' <span class="htag">' + esc(breakTag(d)) + '</span>' : '') + '</div></div><div class="b-clock" id="bclock">' + esc(now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</div></header>' +
       '<div class="b-legend">' + legend + '</div>' +
       '<div class="b-grid"><section class="b-today"><h2>Today</h2>' + todayHTML + '</section><div class="b-next">' + next + '</div></div>' + g +
       '<div class="b-ctl">' + (document.fullscreenEnabled ? '<button type="button" class="btn small ghost" data-fs="1">' + (document.fullscreenElement ? 'Leave full screen' : 'Full screen') + '</button>' : '') + '<a class="btn small ghost" href="#today">Exit board view</a></div></div>';
@@ -332,7 +374,7 @@ async function applyWake() {
 }
 document.addEventListener('visibilitychange', applyWake);
 
-const VIEWS = { today: vToday, week: vWeek, todos: vTodos, reminders: vRem, family: vFamily, board: vBoard };
+const VIEWS = { today: vToday, week: vWeek, school: vSchool, todos: vTodos, reminders: vRem, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -341,7 +383,7 @@ function render() {
   if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
   renderChips();
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addRem,#famForm,#mailForm'); if (keep) return;
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addRem,#famForm,#mailForm,#addBreak'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
   $('view').innerHTML = VIEWS[S.view]();
@@ -353,7 +395,7 @@ function openDlg(c, obj, isNew) {
   cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
-    '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week']].map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
+    '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + REPEATS.map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + picks;
   if (c === 'reminders') h += '<label for="f_t">Reminder</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '"></div><div><label for="f_s">Time</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div></div>' + picks;
   h += '<div class="acts">' + (isNew ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
@@ -370,7 +412,7 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
@@ -385,11 +427,12 @@ document.addEventListener('click', (e) => {
   if (t.dataset.who) { S.who = t.dataset.who; try { localStorage.setItem('fh-who', S.who); } catch (x) {} render(); return; }
   if (t.dataset.new) {
     const c = t.dataset.new; const pre = S.who === 'all' ? [] : [S.who]; const td = ymd(new Date());
-    openDlg(c, c === 'events' ? { id: uid(), title: '', date: t.dataset.date || td, time: '', end: '', who: pre, repeat: 'none' } : c === 'todos' ? { id: uid(), text: '', list: 'Home', who: pre, done: false, created: Date.now() } : { id: uid(), text: '', date: td, time: '', who: pre, done: false }, true); return;
+    openDlg(c, c === 'events' ? { id: uid(), title: '', date: t.dataset.date || td, time: '', end: '', who: t.dataset.for ? [t.dataset.for] : pre, repeat: t.dataset.repeat || 'none' } : c === 'todos' ? { id: uid(), text: '', list: 'Home', who: pre, done: false, created: Date.now() } : { id: uid(), text: '', date: td, time: '', who: pre, done: false }, true); return;
   }
   if (t.dataset.edit) { const o = S[t.dataset.edit].find((x) => x.id === t.dataset.id); if (o) openDlg(t.dataset.edit, o, false); return; }
   if (t.dataset.del) { del(t.dataset.del, t.dataset.id); return; }
   if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
+  if (t.dataset.delbreak) { const all = termsRec()?.breaks || []; const gone = all.find((b) => b.start + '|' + (b.name || '') === t.dataset.delbreak); if (!gone) return; saveBreaks(all.filter((b) => b !== gone)); toast('Removed “' + (gone.name || 'holiday') + '”', () => saveBreaks([...(termsRec()?.breaks || []), gone])); return; }
   if (t.dataset.clear) { const l = t.dataset.clear; const gone = S.todos.filter((x) => (x.list || 'Home') === l && x.done && forWho(x)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li[data-edit],li[data-gev]')) e.target.click(); });
@@ -431,6 +474,7 @@ document.addEventListener('submit', (e) => {
   if (['joinForm', 'createForm'].includes(f.id)) { setupSubmit(f, fd); return; }
   if (f.id === 'addTodo') { const w = fd.get('who'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), list: fd.get('list') || 'Home', who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
   if (f.id === 'addRem') { const w = fd.get('who'); put('reminders', { id: uid(), text: String(fd.get('text')).trim(), who: w && w !== 'all' ? [w] : [], date: fd.get('date') || '', time: fd.get('time') || '', done: false }); document.activeElement.blur(); render(); $('view').querySelector('#addRem [name=text]')?.focus(); }
+  if (f.id === 'addBreak') { const st = String(fd.get('start') || ''), en0 = String(fd.get('end') || ''); const en = en0 && en0 >= st ? en0 : st; saveBreaks([...(termsRec()?.breaks || []), { name: String(fd.get('name') || '').trim(), start: st, end: en }]); document.activeElement.blur(); render(); return; }
   if (f.id === 'mailForm') { const q = String(fd.get('q') || '').trim() || MAILQ_DEF; S.mailQ = q; try { localStorage.setItem('fh-mailq', q); } catch (x) {} document.activeElement.blur(); S.mail = { items: null, at: 0 }; refreshGoogle(); render(); }
   if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }
 });
