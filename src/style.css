@@ -211,3 +211,18 @@ body.boardmode.b-idle{cursor:none}
 .b-ctl{position:fixed;right:clamp(16px,2vw,32px);bottom:clamp(16px,2vw,32px);display:flex;gap:8px;transition:opacity .4s}
 body.b-idle .b-ctl{opacity:0;pointer-events:none}
 @media(max-width:700px){.b-ctl{position:static;justify-content:flex-end}body.b-idle .b-ctl{opacity:1;pointer-events:auto}.b-day{min-height:0}}
+
+/* school */
+.htag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--acc);background:var(--accsoft);border-radius:999px;padding:2px 10px;vertical-align:middle;white-space:nowrap}
+.wd .htag{margin-top:4px}
+.b-date .htag{font-size:clamp(12px,1vw,15px);letter-spacing:.04em;padding:4px 12px;margin-left:10px}
+.b-day .htag{margin:2px 0 4px}
+.tt{margin-bottom:12px}
+.tt h3{display:inline-flex;align-items:center;gap:8px}
+.ttgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.ttgrid h4{margin:0;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.ttgrid .empty{font-size:13px;color:var(--faint);padding:6px 0}
+@media(max-width:760px){.ttgrid{grid-template-columns:minmax(0,1fr)}.ttgrid>div{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:0 10px;align-items:start}.ttgrid h4{padding-top:10px;grid-row:span 9}}
+.terms .sn{display:block;font-weight:400;font-size:13px;color:var(--mute)}
+.addbreak{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto}
+@media(max-width:760px){.addbreak{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
