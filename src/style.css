@@ -245,3 +245,19 @@ body.b-idle .b-ctl{opacity:0;pointer-events:none}
 .cb.on span{color:var(--faint);text-decoration:line-through}
 .cb.late span{color:var(--warn)}
 .sn{display:block;font-weight:400;font-size:13px;color:var(--mute)}
+
+/* meals */
+textarea{font:15px/1.45 Inter,system-ui,sans-serif;padding:10px 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card);color:var(--ink);width:100%;resize:vertical}
+.wd.meal{min-height:130px;display:flex;flex-direction:column;gap:8px}
+.mealname{display:block;width:100%;text-align:left;border:0;background:none;padding:0;color:var(--ink);font:600 15px/1.3 Inter,sans-serif;cursor:pointer}
+.mealname small{display:block;font-weight:400;font-size:12px;color:var(--mute);margin-top:4px}
+.mealname:hover{color:var(--acc)}
+.mealadd{align-self:flex-start;color:var(--mute)}
+.wd.meal a.note{text-decoration:none;margin-top:auto}
+.groc{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:16px}
+.recipe{display:block;text-align:left;cursor:pointer;color:var(--ink);font:inherit;transition:border-color .15s}
+.recipe:hover{border-color:var(--faint)}
+.dinner{display:flex;flex-direction:column;gap:2px}
+.dinner a{color:var(--ink);text-decoration:none;font-weight:600;font-size:17px}
+.b-dinner{margin:14px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:clamp(18px,1.8vw,28px);font-weight:600;letter-spacing:-.01em}
+.b-dinner span{display:inline-block;width:clamp(96px,9vw,150px);margin-left:18px;margin-right:clamp(12px,1.4vw,24px);font-size:.6em;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
