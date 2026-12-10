@@ -12,7 +12,9 @@ const KEY = process.env.ANTHROPIC_API_KEY || '';
 const MAX_TEXT = 20000, MAX_FILES = 4, MAX_FILE_B64 = 3_000_000, MAX_TOTAL_B64 = 4_000_000, MAX_ITEMS = 25;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-export const KINDS = ['event', 'todo', 'grocery', 'reminder', 'trip', 'booking', 'recipe', 'meal', 'school_holiday'];
+export const KINDS = ['event', 'todo', 'grocery', 'reminder', 'trip', 'booking', 'recipe', 'meal', 'school_holiday', 'vault'];
+// The Vault's kinds of key date. Keep in step with VCATS in src/vault.js.
+export const VAULT_TYPES = ['birthday', 'anniversary', 'passport', 'licence', 'visa', 'ghic', 'mot', 'carins', 'cartax', 'carservice', 'breakdown', 'homeins', 'boiler', 'tvlicence', 'contract', 'dentist', 'optician', 'vaccination', 'school', 'other'];
 const str = (description) => ({ type: 'string', description });
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['summary', 'items'],
@@ -22,7 +24,7 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['kind', 'title', 'date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link'],
+        required: ['kind', 'title', 'date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link', 'vault_type'],
         properties: {
           kind: { type: 'string', enum: KINDS },
           title: str('Event name, to-do or reminder wording, grocery item, trip destination city, booking line, recipe name, dinner or holiday name. Short and clear, like the family would write it.'),
@@ -37,6 +39,7 @@ const SCHEMA = {
           recipe_id: str('For a dinner: id of one of the family\'s recipes if it matches, or empty.'),
           ingredients: { type: 'array', items: { type: 'string' }, description: 'For a recipe: its ingredients, one per entry with amounts. Otherwise empty.' },
           notes: str('Useful detail in a few words: place, what to bring, booking reference, cost. Or empty.'),
+          vault_type: { type: 'string', enum: [...VAULT_TYPES, ''], description: 'For a vault item: which kind of key date it is. Otherwise empty.' },
           link: str('A web link that the content gives for this item (recipe page, booking, form to fill in), or empty.'),
         },
       },
@@ -56,6 +59,8 @@ Kinds of item:
 - recipe: a recipe to keep, with its ingredients.
 - meal: a dinner planned for a particular day.
 - school_holiday: a day or days with no school (half term, INSET days, bank holidays from a school letter). Title is its name.
+- vault: a key date to keep track of: a birthday or anniversary, when a passport, driving licence, visa or GHIC card runs out, the car's MOT, insurance, tax, service or breakdown cover, home insurance, boiler service, TV licence, a contract or subscription renewing, a dentist check-up or eye test that is due, a vaccination, or a school application deadline. Set vault_type. date is the birthday, expiry, renewal or due date. For a birthday, title is the person's name (and who their id if they are in the family); if the year of birth isn't known use 1900 as the year. For a car, title is the car (make or nickname). Use vault for these rather than an event or todo.
+- Never copy passport, driving licence, policy, account or card numbers into any field. Names and dates are enough.
 
 Rules:
 - Only add what the content actually says or clearly implies. Do not invent dates, times or people. Leave a field empty rather than guess.
@@ -98,12 +103,18 @@ export function cleanItems(items, ctx) {
       who: [...new Set((Array.isArray(x.who) ? x.who : []).map(String).filter((id) => members.has(id)))],
       list: clip(x.list, 40).trim(), trip_id: tripIds.has(x.trip_id) ? x.trip_id : '', recipe_id: recipeIds.has(x.recipe_id) ? x.recipe_id : '',
       ingredients: (Array.isArray(x.ingredients) ? x.ingredients : []).map((s) => clip(s, 120).trim()).filter(Boolean).slice(0, 60),
+      vault_type: VAULT_TYPES.includes(x.vault_type) ? x.vault_type : '',
       notes: clip(x.notes, 400).trim(), link: /^https:\/\//.test(String(x.link || '')) ? clip(x.link, 500) : '',
     };
     if (!it.title) continue;
     if (it.end_date && it.date && it.end_date < it.date) it.end_date = '';
     if (it.kind === 'booking' && !it.trip_id) { it.kind = 'trip'; }
-    if (['event', 'meal', 'school_holiday', 'trip'].includes(it.kind) && !it.date) continue;
+    if (['event', 'meal', 'school_holiday', 'trip', 'vault'].includes(it.kind) && !it.date) continue;
+    if (it.kind === 'vault') { // names and dates only: drop anything that looks like a document, policy or card number
+      if (!it.vault_type) it.vault_type = 'other';
+      const strip = (v) => v.replace(/\b(?=[A-Z0-9 -]*\d)[A-Z0-9][A-Z0-9 -]{6,}[A-Z0-9]\b/gi, (m) => (m.replace(/[^0-9]/g, '').length >= 6 ? '' : m)).replace(/\s{2,}/g, ' ').replace(/^[\s,;:.-]+/, '').trim();
+      it.title = strip(it.title) || it.title.replace(/\d/g, '').trim(); it.notes = strip(it.notes);
+    }
     if (it.kind === 'event' && !['none', 'daily', 'weekdays', 'weekly', 'schoolday', 'termweekly'].includes(it.repeat)) it.repeat = 'none';
     out.push(it);
     if (out.length >= MAX_ITEMS) break;

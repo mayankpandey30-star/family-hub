@@ -84,14 +84,22 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').r
 // trips: trip records. ai: cached Claude results [{k: evKey, s: [{kind, text, days, time}]}].
 // skip: keys already added or dismissed. items: existing to-dos (to avoid repeats).
 // mail: jobs Claude found in new emails [{k: email id, subj, url, s: [{text, date, time, trip}]}].
-export function suggest({ today, occ, trips, ai, skip, items, mail }) {
+// vault: ready-made suggestions from the Vault (vault.js vaultSuggestions), such as renewing a passport.
+export function suggest({ today, occ, trips, ai, skip, items, mail, vault }) {
   const td = ymd(today), out = [], skipSet = new Set(skip || []);
   const have = new Set((items || []).map((x) => norm(x.text)));
   const haveSug = new Set((items || []).map((x) => x.sug).filter(Boolean));
   const tripHave = (id) => new Set((items || []).filter((x) => x.trip === id).map((x) => norm(x.text).split(' ').slice(0, 2).join(' ')));
   const aiMap = new Map((ai || []).map((a) => [a.k, a.s || []]));
+  const haveOpen = new Set((items || []).filter((x) => !x.done).map((x) => norm(x.text))); // last year's card doesn't count
+  const made = new Set(); // the same job from two places (a birthday in the Vault and in Google Calendar) shows once
+  for (const v of vault || []) {
+    if (skipSet.has(v.key) || haveSug.has(v.key) || haveOpen.has(norm(v.text)) || made.has(norm(v.text))) continue;
+    made.add(norm(v.text)); out.push(v);
+  }
   const push = (key, s, ev, src) => {
-    if (skipSet.has(key) || haveSug.has(key) || have.has(norm(s.text))) return;
+    if (skipSet.has(key) || haveSug.has(key) || have.has(norm(s.text)) || made.has(norm(s.text))) return;
+    made.add(norm(s.text));
     if (ev.trip && tripHave(ev.trip).has(norm(s.text).split(' ').slice(0, 2).join(' '))) return;
     let date = ymd(addDays(parse(ev.date), -Math.max(0, s.days || 0)));
     if (date < td) date = td;
