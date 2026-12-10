@@ -352,3 +352,8 @@ dialog.qadlg{width:min(640px,96vw);max-height:92vh}
 .qaok{font-size:13px;font-weight:500;color:var(--acc)}
 .qafoot{margin:14px 0 0;font-size:12px}
 @media(max-width:560px){#qaGo{flex:1 0 100%}.qacard{grid-template-columns:minmax(0,1fr)}.qacard .ma{justify-content:flex-start}.qa{padding:18px 16px 14px}}
+/* suggested reminders and to-dos */
+.diarysug .sechead .meta{font-size:12.5px;color:var(--mute)}
+.diarysug .it{align-items:flex-start;padding:10px 0}
+.diarysug .it .tx{cursor:default}
+.diarysug .it .btn,.diarysug .it .x{margin-top:2px}
