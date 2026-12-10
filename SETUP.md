@@ -159,6 +159,26 @@ says which account it comes from. A calendar shared with two accounts appears on
 If you had connected Google before this, that account now shows as **Only you**. To make it the family
 one instead, press **Disconnect** next to it and connect it again with **+ Family account**.
 
+### 5d. Trips from booking emails and the calendar
+
+With Google connected, the **Trips** tab looks through travel booking emails (flights, hotels, Airbnb,
+trains, car hire) and the calendar (Gmail's own "Flight to …" and "Stay at …" events, and multi-day
+events like "Ski trip") and suggests trips. Tap **Add trip** to add one with its dates and bookings,
+or **Dismiss** to hide it for everyone. A new booking for a trip you already have shows as
+**Update trip**. Nothing is added unless someone taps.
+
+Most airlines, hotels, Booking.com and Airbnb hide a machine-readable copy of the booking in their
+emails, and the app reads that by itself. To also read booking emails that don't have it, give the
+app a Claude API key (optional, a few pence a month):
+
+1. Go to **console.anthropic.com**, sign in or sign up, add a little credit under **Billing**, then
+   open **API keys** and press **Create key**. Copy it.
+2. In **Vercel**: your project, **Settings → Environment Variables**. Add `ANTHROPIC_API_KEY` with the
+   key as its value, tick **Sensitive**, and save.
+3. **Deployments → ⋯ → Redeploy** on the latest one, so the app picks it up.
+
+Only booking-looking emails without that hidden booking data are sent to Claude, each one only once.
+
 ---
 
 ## Trying it without any setup
