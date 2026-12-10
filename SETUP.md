@@ -179,6 +179,26 @@ app a Claude API key (optional, a few pence a month):
 
 Only booking-looking emails without that hidden booking data are sent to Claude, each one only once.
 
+## 6. Add anything (optional, uses the same Claude key)
+
+The **+ Add anything** button at the top opens one box for everything that arrives in a message,
+an email or on paper. Paste the text, add a screenshot, photo, PDF or saved email (`.eml`), or tap
+**Speak** and say it. Claude suggests what to add: events, to-dos, groceries, reminders, trips,
+bookings for a trip you already have, recipes, dinners, school holidays and chores. Each suggestion
+shows as a card with **Add**, **Edit** and **Skip**; nothing is saved until someone taps.
+
+It needs the Claude key from step 5, plus a counter that caps how many times each family can use
+Claude in a month (the trip email reader counts too):
+
+1. In **Supabase**: **SQL Editor → New query**, paste everything in `supabase/ai_usage.sql`, press **Run**.
+2. Optional: in **Vercel**, add `AI_MONTHLY_LIMIT` to change the cap from 300 reads per family a month.
+
+Sharing in: on Android, once Family Hub is installed on the home screen, it appears in the **Share**
+menu of other apps (photos, messages, email). Share a screenshot or text to it and the box opens with
+it ready to read. iPhone doesn't let home-screen apps receive shares, so paste or upload instead.
+**Speak** uses the browser's own dictation (Chrome, Edge and Safari); on other browsers, use your
+keyboard's microphone button.
+
 ---
 
 ## Trying it without any setup

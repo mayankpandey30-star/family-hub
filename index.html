@@ -22,11 +22,12 @@
 <header class="band top"><div class="wrap">
   <div><div class="day" id="dayName">Today</div><div class="date" id="dateLine"></div></div>
   <div class="clock" id="clock"></div>
-</div><div class="wrap"><div class="chips" id="chips" role="group" aria-label="Show"></div></div></header>
+</div><div class="wrap"><div class="chips" id="chips" role="group" aria-label="Show"></div><button type="button" class="btn qabtn" id="qaOpen" hidden>+ Add anything</button></div></header>
 <nav><div class="wrap" id="tabs">
   <a href="#today">Today</a><a href="#week">Week</a><a href="#school">School</a><a href="#chores">Chores</a><a href="#meals">Meals</a><a href="#trips">Trips</a><a href="#todos">To-dos</a><a href="#reminders">Reminders</a><a href="#family">Family</a><a href="#board" class="boardlink">Board view</a>
 </div></nav>
 <main class="band"><div class="wrap" id="view"><p class="empty">Loading your family's plans…</p></div></main>
+<dialog id="qa" class="qadlg" aria-labelledby="qaTitle"></dialog>
 <dialog id="dlg"><form class="dlg" id="dform" method="dialog"></form></dialog>
 <div class="toast" id="toast" hidden><span id="toastMsg"></span><button id="toastUndo" type="button">Undo</button></div>
 <script type="module" src="/src/main.js"></script>
