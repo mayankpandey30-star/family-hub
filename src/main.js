@@ -2,6 +2,7 @@ import * as store from './store.js';
 import * as G from './google.js';
 import * as TS from './tripscan.js';
 import { setupQuickAdd } from './quickadd.js';
+import * as SG from './suggest.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
@@ -65,6 +66,7 @@ async function openHousehold(hh) {
   S.mode = 'db'; banner(''); render();
   QA.onReady();
   startGoogle();
+  setTimeout(() => { if (!G.configured() || S.g.state !== 'ok') askClaudeForSuggestions(); }, 8000);
   stopWatching();
   unwatchHH = store.watchHousehold(hh.id, scheduleReload);
   pollT = setInterval(scheduleReload, 120000); // safety net if the live connection drops
@@ -129,7 +131,7 @@ function parseEvents(list, cal) {
     if (e.status === 'cancelled') continue;
     if (Array.isArray(e.attendees) && e.attendees.some((a) => a && a.self && a.responseStatus === 'declined')) continue;
     const st = e.start || {}, en = e.end || {}; const link = String(e.htmlLink || '');
-    const base = { src: 'g', gid: String(e.id || uid()), title: String(e.summary || '(busy)'), notes: String(e.location || ''), cal: String(cal.summary || 'Google'), calId: cal.id, link: link.startsWith('https://') ? link : '' };
+    const base = { src: 'g', rec: !!e.recurringEventId, gid: String(e.id || uid()), title: String(e.summary || '(busy)'), notes: String(e.location || ''), cal: String(cal.summary || 'Google'), calId: cal.id, link: link.startsWith('https://') ? link : '' };
     if (st.dateTime) { const a = new Date(st.dateTime), b = en.dateTime ? new Date(en.dateTime) : null; if (isNaN(a)) continue; out.push({ ...base, date: ymd(a), time: pad(a.getHours()) + ':' + pad(a.getMinutes()), end: b && !isNaN(b) && ymd(b) === ymd(a) ? pad(b.getHours()) + ':' + pad(b.getMinutes()) : '' }); }
     else if (st.date) { let d = parse(st.date); const last = en.date ? addDays(parse(en.date), -1) : d; for (let i = 0; d <= last && i < 31; i++, d = addDays(d, 1)) out.push({ ...base, date: ymd(d), time: '', end: '' }); }
   }
@@ -152,8 +154,9 @@ async function refreshGoogle() {
       return;
     }
     if (!S.cal.cals) { S.cal.cals = await G.listCalendars(); noteNewCals(); }
-    await Promise.all([loadCalEvents(), loadMail()]);
+    await Promise.all([loadCalEvents(), loadMail(), loadAhead()]);
     S.g = { state: 'ok' }; render();
+    setTimeout(askClaudeForSuggestions, 4000);
     setTimeout(scanTrips, 1500); // at most every few hours for the whole family, and only new emails
     clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
   } catch (e) { gFail(e); } finally { gBusy = false; }
@@ -170,7 +173,7 @@ async function connectGoogle(shared) {
   catch (e) { S.g = { state: G.wasConnected() ? 'expired' : 'idle', msg: errText(e) }; render(); }
 }
 async function disconnectGoogle(id) {
-  clearInterval(gTimer); S.g = { state: 'loading' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render();
+  clearInterval(gTimer); S.g = { state: 'loading' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; S.ahead = { ev: [], at: 0 }; render();
   try { await G.disconnect(id); } catch (e) { toast('Couldn’t fully disconnect Google: ' + errText(e)); }
   if (!G.serverMode()) { S.g = { state: 'idle' }; render(); return; }
   refreshGoogle();
@@ -286,7 +289,7 @@ function vToday() {
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside>' + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') + '<section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
+    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') + '<section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
     (todayChores(d).length ? '<section class="sec panel"><div class="sechead"><h2>Chores today</h2><a class="btn small ghost" href="#chores" style="text-decoration:none;display:inline-flex;align-items:center">This week</a></div><ul class="items">' + todayChores(d).map((c) => choreBox(c, d)).join('') + '</ul></section>' : '') +
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
@@ -326,7 +329,7 @@ function vTodos() {
   const sel = S.who === 'all' ? 'all' : S.who;
   const tripsWith = trips().filter((t) => tripTodos(t).length && (!S.tripFilter || S.tripFilter === t.id));
   const panel = (key, title, sub, it) => { const dn = it.filter((t) => t.done).length; it.sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9')); return '<section class="panel"><div class="sechead"><h3>' + title + ' <span class="meta">' + (it.length - dn) + ' left</span></h3>' + (dn ? '<button class="btn small ghost" data-clear="' + esc(key) + '">Clear done</button>' : '') + '</div>' + sub + (it.length ? '<ul class="items">' + it.map((x) => todoItem(x, key.startsWith('trip:'))).join('') + '</ul>' : '<p class="empty">Empty.</p>') + '</section>'; };
-  return '<div class="sechead"><h2>To-do lists</h2>' + tripFilterBar(S.todos.filter((t) => !isPack(t))) + '</div><form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="List">' + lists.map((l) => '<option>' + esc(l) + '</option>').join('') + upcomingTrips().map((t) => '<option value="trip:' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date"><button class="btn">Add</button></form>' +
+  return '<div class="sechead"><h2>To-do lists</h2>' + tripFilterBar(S.todos.filter((t) => !isPack(t))) + '</div><form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="List">' + lists.map((l) => '<option>' + esc(l) + '</option>').join('') + upcomingTrips().map((t) => '<option value="trip:' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date"><button class="btn">Add</button></form>' + sugPanel(sugFor('todos'), { limit: 6 }) +
     '<div class="lists">' + (S.tripFilter ? '' : lists.map((l) => panel(l, esc(l), '', plain.filter((t) => (t.list || 'Home') === l && forWho(t)))).join('')) +
     tripsWith.map((t) => panel('trip:' + t.id, esc(t.title) + ' trip', '<p class="note" style="margin:-4px 0 6px">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · <a href="#trips">Trip plan</a></p>', tripTodos(t).filter(forWho))).join('') + '</div>';
 }
@@ -335,7 +338,7 @@ function vRem() {
   const up = upcomingTrips();
   const grp = [['Overdue', all.filter((r) => !r.done && r.date && r.date < td)], ['Today', all.filter((r) => !r.done && r.date === td)], ['Coming up', all.filter((r) => !r.done && (!r.date || r.date > td))]];
   const done = all.filter((r) => r.done);
-  return '<div class="sechead"><h2>Reminders</h2>' + tripFilterBar(S.reminders) + '</div><form class="add' + (up.length ? ' withtrip' : '') + '" id="addRem"><input name="text" placeholder="Remind us to…" required aria-label="Reminder"><select name="who" aria-label="For">' + optMembers(S.who, 'Everyone') + '</select>' + (up.length ? '<select name="trip" aria-label="Trip"><option value="">No trip</option>' + up.map((t) => '<option value="' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : '') + '<input type="date" name="date" value="' + td + '" aria-label="Date"><input type="time" name="time" aria-label="Time"><button class="btn">Add</button></form>' +
+  return '<div class="sechead"><h2>Reminders</h2>' + tripFilterBar(S.reminders) + '</div><form class="add' + (up.length ? ' withtrip' : '') + '" id="addRem"><input name="text" placeholder="Remind us to…" required aria-label="Reminder"><select name="who" aria-label="For">' + optMembers(S.who, 'Everyone') + '</select>' + (up.length ? '<select name="trip" aria-label="Trip"><option value="">No trip</option>' + up.map((t) => '<option value="' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : '') + '<input type="date" name="date" value="' + td + '" aria-label="Date"><input type="time" name="time" aria-label="Time"><button class="btn">Add</button></form>' + sugPanel(sugFor('reminders'), { limit: 6 }) +
     '<div class="lists">' + grp.map(([h, l]) => '<section class="panel"><h3 style="margin-bottom:8px">' + h + '</h3>' + (l.length ? '<ul class="items">' + l.map(remItem).join('') + '</ul>' : '<p class="empty">None.</p>') + '</section>').join('') + '</div>' +
     (done.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:800;min-height:44px">Done (' + done.length + ')</summary><ul class="items">' + done.map(remItem).join('') + '</ul></details>' : '');
 }
@@ -443,6 +446,96 @@ function vMeals() {
     (tags.length ? '<div class="chips" style="margin:0 0 12px">' + ['', ...tags].map((t) => '<button class="chip" data-rtag="' + esc(t) + '" aria-pressed="' + (recipeTag === t) + '">' + esc(t || 'All') + '</button>').join('') + '</div>' : '') +
     (rl.length ? '<div class="lists">' + rl.map((r) => '<button class="panel recipe" data-edit="events" data-id="' + esc(r.id) + '"><h3>' + esc(r.title) + '</h3><p class="note">' + ingList(r).length + ' ingredients' + (tagList(r).length ? ' · ' + esc(tagList(r).join(', ')) : '') + '</p></button>').join('') + '</div>'
       : '<div class="panel"><p class="empty">No recipes yet. Add the family favourites with their ingredients, then plan them into the week.</p></div>');
+}
+
+/* ---------- suggested reminders and to-dos from the diary (see suggest.js) ---------- */
+// One shared record (kind events, type suggester) remembers, for the whole family:
+//   done    keys of suggestions someone added or dismissed. They are never offered again.
+//   ai      Claude's ideas for unusual upcoming events, kept until the event has passed.
+//   asked   events already sent to Claude, so none is read twice.
+//   asking  when a device last asked Claude, so two devices don't ask at once.
+const SUG_ID = 'suggester';
+const sugRec = () => S.events.find((e) => e.id === SUG_ID) || {};
+S.ahead = { ev: [], at: 0 }; // Google events for the next few weeks (wider than the calendar views)
+S.sugAll = false; S.sgAi = store.sb ? null : false;
+async function loadAhead() {
+  if (Date.now() - S.ahead.at < 3600000) return;
+  const from = new Date(); from.setHours(0, 0, 0, 0); const to = addDays(from, SG.TRIP_AHEAD + 1);
+  const ev = [];
+  await Promise.all(selectedCals().map(async (c) => { try { ev.push(...parseEvents(await G.listEventsWide(c, from, to), c)); } catch (e) { if (G.isExpired(e)) throw e; } }));
+  S.ahead = { ev, at: Date.now() };
+}
+const tripOn = (k) => trips().find((t) => t.date <= k && k <= tripEnd(t));
+// Every one-day event in the next few weeks, from the app and the chosen Google calendars.
+function diaryOcc() {
+  const n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()), out = [];
+  const local = S.events.filter((e) => !e.type && e.date);
+  for (let i = 1; i <= SG.LOOK_AHEAD; i++) {
+    const d = addDays(d0, i), k = ymd(d);
+    for (const e of local) if (occurs(e, d)) out.push({ ...e, src: 'l', date: k, who: whoArr(e), rec: (e.repeat || 'none') !== 'none' });
+  }
+  const sel = new Set(selectedCals().map((c) => c.id));
+  for (const e of S.ahead.ev) if (sel.has(e.calId)) { const w = S.calMap[e.calId]; out.push({ ...e, who: w && w !== 'all' ? [w] : [] }); }
+  for (const e of out) { const t = SG.isTravel(e) && tripOn(e.date); if (t) e.trip = t.id; } // a flight during a trip belongs to it
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+function suggestions() {
+  const r = sugRec();
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, skip: r.done, items: [...S.todos, ...S.reminders] });
+}
+const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
+function sugRow(s) {
+  const td = ymd(new Date());
+  const when = s.kind === 'todos' ? 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date)) : 'Reminder ' + (s.date === td ? 'today' : fmtD(s.date)) + (s.time ? ', ' + fmtT(s.time) : '');
+  const ev = s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
+  return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(when) + ' · ' + esc(ev) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
+    '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
+}
+function sugPanel(list, { limit, more } = {}) {
+  if (!list.length || S.mode === 'loading') return '';
+  const shown = S.sugAll ? list : list.slice(0, limit || 6), rest = list.length - shown.length;
+  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
+    (rest > 0 ? '<button class="linkish" data-sugall="1">Show ' + rest + ' more</button>' : S.sugAll && list.length > (limit || 6) ? '<button class="linkish" data-sugall="1">Show fewer</button>' : '') + '</section>';
+}
+function markSuggestions(keys, on) {
+  const r = sugRec(), done = new Set(r.done || []);
+  keys.forEach((k) => (on ? done.add(k) : done.delete(k)));
+  put('events', { ...r, id: SUG_ID, type: 'suggester', title: 'Suggestions', done: [...done].slice(-1500) });
+}
+function addSuggestion(key) {
+  const s = suggestions().find((x) => x.key === key); if (!s) return;
+  const base = { id: uid(), text: s.text, who: s.who, done: false, sug: s.key, ...(s.trip ? { trip: s.trip } : {}) };
+  if (s.kind === 'todos') put('todos', { ...base, list: s.list || 'Home', due: s.date, created: Date.now() });
+  else put('reminders', { ...base, date: s.date, time: s.time || '' });
+  markSuggestions([key], true);
+  toast('Added “' + s.text + '”');
+}
+function dismissSuggestion(key) {
+  markSuggestions([key], true);
+  toast('Won’t suggest that again', () => markSuggestions([key], false));
+}
+// Unusual one-off events (no built-in rule fits) go to Claude, a batch at a time, each event only once.
+async function askClaudeForSuggestions() {
+  if (S.mode !== 'db' || S.sgAi === false || S.sgBusy) return;
+  const r0 = sugRec();
+  if (Date.now() - (r0.asking || 0) < 1800000) return; // asked in the last half hour, from here or another device
+  const events = SG.forClaude({ today: new Date(), occ: diaryOcc(), asked: r0.asked }).slice(0, 25);
+  if (!events.length) return;
+  S.sgBusy = true;
+  put('events', { ...r0, id: SUG_ID, type: 'suggester', title: 'Suggestions', asking: Date.now() });
+  try {
+    const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
+    const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ events, today: ymd(new Date()) }) });
+    if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the built-in rules carry on
+    const j = await res.json().catch(() => ({}));
+    if (!j.enabled) { S.sgAi = false; return; }
+    const td = ymd(new Date()), date = Object.fromEntries(events.map((e) => [e.key, e.date]));
+    const by = new Map();
+    for (const s of j.suggestions || []) { if (!by.has(s.event)) by.set(s.event, []); if (by.get(s.event).length < 2) by.get(s.event).push({ kind: s.kind, text: s.text, days: s.days, time: s.time }); }
+    const r = sugRec();
+    const ai = (r.ai || []).filter((a) => a.d > td && !by.has(a.k)).concat([...by].map(([k, s]) => ({ k, d: date[k], s })));
+    put('events', { ...r, id: SUG_ID, type: 'suggester', title: 'Suggestions', ai: ai.slice(-300), asked: [...new Set([...(r.asked || []), ...(j.read || [])])].slice(-1000) });
+  } catch (e) { /* try again later */ } finally { S.sgBusy = false; }
 }
 
 /* ---------- trips: type trip, date..until shown as all-day on the calendar; packing items are to-dos with a trip id ---------- */
@@ -747,7 +840,7 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newchore],[data-newtrip],[data-tfscan],[data-tjob],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newchore],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
@@ -773,6 +866,9 @@ document.addEventListener('click', (e) => {
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
   if (t.dataset.tfscan) { scanTrips(true); return; }
+  if (t.dataset.sugadd) { addSuggestion(t.dataset.sugadd); return; }
+  if (t.dataset.sugno) { dismissSuggestion(t.dataset.sugno); return; }
+  if (t.dataset.sugall !== undefined) { S.sugAll = !S.sugAll; render(); return; }
   if (t.dataset.tjob) { const tr = tripById(t.dataset.tjob); if (!tr) return; let due = ymd(addDays(parse(tr.date), -(+t.dataset.days || 0))); if (due < ymd(new Date())) due = ymd(new Date()); put('todos', { id: uid(), trip: tr.id, text: t.dataset.text, list: 'Trip', who: [], due, done: false, created: Date.now() }); return; }
   if (t.dataset.newtrip) { const td = ymd(new Date()); openDlg('events', { id: uid(), type: 'trip', title: '', date: td, until: td, who: [], bookings: '', notes: '', repeat: 'daily' }, true); return; }
   if (t.dataset.newchore) { openDlg('events', { id: uid(), type: 'chore', title: '', repeat: 'daily', day: 6, who: S.who === 'all' ? [] : [S.who], rotate: false, done: {} }, true); return; }
@@ -784,7 +880,7 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
   if (t.dataset.tripfilter) { S.tripFilter = t.value; t.blur(); render(); return; }
-  if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); loadCalEvents().then(render, gFail); return; }
+  if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
   if (t.dataset.chore) { setChoreDone(t.dataset.chore, t.dataset.key, t.checked, t.dataset.by); return; }
   if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
