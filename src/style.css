@@ -270,3 +270,20 @@ textarea{font:15px/1.45 Inter,system-ui,sans-serif;padding:10px 12px;border-radi
 .wdin:hover{color:var(--acc)}
 .wsec .cb{font-size:12.5px}
 .wsec .cb .dot{width:6px;height:6px;margin:0 6px 1px 0;vertical-align:middle;display:inline-block;border-radius:50%}
+
+/* trips */
+.trip{margin-bottom:16px;padding:20px 22px}
+.trhead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.trhead h3{font-size:22px;letter-spacing:-.02em;cursor:pointer}
+.count{text-align:right;line-height:1}
+.count b{display:block;font-size:44px;font-weight:300;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.count span{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.book{margin-top:14px;padding:12px 14px;background:var(--sunk);border-radius:10px}
+.book p{margin:0;white-space:pre-wrap;font-size:14px}
+.pack{margin-top:16px}
+.addpack{grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;margin-bottom:12px}
+@media(max-width:760px){.addpack{grid-template-columns:minmax(0,1fr) auto}.addpack>:first-child{grid-column:1/-1}}
+.packgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:8px 20px}
+.packgrid h4{margin:0 0 2px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px}
+.packgrid .empty{font-size:13px;color:var(--faint);padding:4px 0}
+.b-trip{margin-left:auto;color:var(--ink);font-weight:600}
