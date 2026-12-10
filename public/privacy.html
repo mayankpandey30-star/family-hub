@@ -23,6 +23,7 @@
 <p>Press <strong>Disconnect Google</strong> on the Family tab to delete the saved sign-in and revoke it with Google. You can also remove access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 <h2>Weather</h2>
 <p>If the family adds a home town, the app looks up the forecast from <a href="https://open-meteo.com/">Open-Meteo</a>, a free weather service. Only the town's rough map position (to about a kilometre) is sent, never an address or anything about the family. The forecast is used on the device to suggest what to wear.</p>
+<p>For packing suggestions, the app also looks up each upcoming trip's destination on Open-Meteo: it sends the trip's place name (for example "Melbourne") to find it on the map, then that rough map position and the trip's dates to get the forecast, or last year's weather on the same dates. Nothing about who is going is sent. The packing suggestions themselves are worked out on the device.</p>
 <h2>Morning briefing</h2>
 <p>Once a day, the app can ask Anthropic's Claude API to write each grown-up's short briefing for the Home page. It sends only a short list of facts for that day: first names, the day's diary entries, the weather, what's due, and upcoming trips and dates. Anthropic doesn't use data sent through its API to train its models.</p>
 <h2>Family data</h2>
