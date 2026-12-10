@@ -131,7 +131,8 @@ signed in, including the wall tablet.
    **In production**. Don't submit for verification. This stops Google from ending sign-ins after 7 days;
    you'll still see the "Google hasn't verified this app" screen when connecting, which is fine.
 3. **Supabase → SQL Editor → New query:** paste [`supabase/google_tokens.sql`](supabase/google_tokens.sql)
-   and press **Run**. Then open **Project Settings → API Keys** and copy the **service_role** key
+   and press **Run**. Do the same with [`supabase/google_accounts.sql`](supabase/google_accounts.sql)
+   (it lets a family connect several Google accounts, see 5c). Then open **Project Settings → API Keys** and copy the **service_role** key
    (on newer projects, the **secret** key, starting `sb_secret_`). Keep this private too.
 4. **Vercel → Settings → Environment Variables:** add these two, ticked for **Production**. These two
    *should* be marked **Sensitive**:
@@ -139,10 +140,24 @@ signed in, including the wall tablet.
    - `SUPABASE_SERVICE_ROLE_KEY` = the key from step 3
 
    Then **Deployments → newest Production → ⋯ → Redeploy**.
-5. Open the app, sign in, and press **Connect Google** once. It takes you to Google's page and back.
+5. Open the app, sign in, and connect an account on the **Family** tab (see 5c). It takes you to Google's page and back.
 
-The saved Google sign-in is kept on the server, tied to your Family Hub login, and can only read.
-**Disconnect Google** on the Family tab removes it and tells Google to revoke it.
+Saved Google sign-ins are kept on the server and can only read. **Disconnect** next to an account on
+the Family tab removes it and tells Google to revoke it.
+
+### 5c. Several Google accounts
+
+On the **Family** tab, under **Google accounts**:
+
+- **+ Family account** connects a shared Google account (say, the family Gmail). Connect it once and
+  everyone signed in to your family sees its calendars and emails, on every device and the wall tablet.
+- **+ My own account** connects your personal Google account. Only you see it, whenever you're signed in.
+
+You can add more than one of each. Under **Google calendars**, tick which calendars to show; each one
+says which account it comes from. A calendar shared with two accounts appears once.
+
+If you had connected Google before this, that account now shows as **Only you**. To make it the family
+one instead, press **Disconnect** next to it and connect it again with **+ Family account**.
 
 ---
 

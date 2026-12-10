@@ -1,6 +1,9 @@
 // Shared helpers for the /api/google/* functions (Vercel serverless, Node).
-// They keep one lasting, READ-ONLY Google sign-in (a refresh token) per Family Hub login, so Google
-// stays connected across logins and devices. The refresh token never leaves the server.
+// They keep lasting, READ-ONLY Google sign-ins (refresh tokens) in the google_accounts table, so Google
+// stays connected across logins and devices. Refresh tokens never leave the server.
+// A family can have several Google accounts:
+//   owner 'h:<household id>'  a FAMILY account that everyone signed in to that family sees
+//   owner 'u:<user id>'       someone's OWN account that only their login sees
 //
 // Vercel settings these need (Settings > Environment Variables):
 //   GOOGLE_CLIENT_SECRET       from Google Cloud > Clients > your web client
@@ -12,8 +15,13 @@ const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL 
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 
-// Only these read-only permissions are ever accepted.
-export const READ_ONLY_SCOPES = ['https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/gmail.readonly'];
+// Only these read-only permissions are ever accepted (the userinfo ones just say which account it is).
+export const READ_ONLY_SCOPES = [
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/userinfo.profile',
+];
 
 export class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
@@ -35,18 +43,57 @@ export async function getUser(req) {
 
 const rest = (path, opts = {}) => fetch(SUPABASE_URL + '/rest/v1/' + path, { ...opts, headers: { apikey: SERVICE_KEY, Authorization: 'Bearer ' + SERVICE_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
 
-export async function loadRefresh(userId) {
-  const r = await rest('google_tokens?select=refresh_token&user_id=eq.' + encodeURIComponent(userId));
-  if (!r.ok) throw new HttpError(500, 'Couldn’t read the saved Google sign-in. Has supabase/google_tokens.sql been run?');
+const SETUP_HINT = ' Has supabase/google_accounts.sql been run?';
+const q = encodeURIComponent;
+
+// The family this login belongs to (a login is in at most one), or null.
+export async function householdOf(userId) {
+  const r = await rest('household_users?select=household_id&limit=1&user_id=eq.' + q(userId));
+  if (!r.ok) throw new HttpError(500, 'Couldn’t look up your family.');
   const rows = await r.json();
-  return rows[0]?.refresh_token || null;
+  return rows[0]?.household_id || null;
 }
-export async function saveRefresh(userId, refreshToken, scope) {
-  const r = await rest('google_tokens', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify({ user_id: userId, refresh_token: refreshToken, scope, updated_at: new Date().toISOString() }) });
-  if (!r.ok) throw new HttpError(500, 'Couldn’t save the Google sign-in. Has supabase/google_tokens.sql been run?');
+// The owners whose Google accounts this login can use: their own, and their family's.
+export async function ownersFor(userId) {
+  const hid = await householdOf(userId);
+  return ['u:' + userId].concat(hid ? ['h:' + hid] : []);
 }
-export async function deleteRefresh(userId) {
-  await rest('google_tokens?user_id=eq.' + encodeURIComponent(userId), { method: 'DELETE' });
+
+export async function listAccounts(owners) {
+  const r = await rest('google_accounts?select=id,owner,email,refresh_token&order=updated_at.asc&owner=in.(' + owners.map((o) => '"' + o + '"').join(',') + ')');
+  if (!r.ok) throw new HttpError(500, 'Couldn’t read the saved Google sign-ins.' + SETUP_HINT);
+  return r.json();
+}
+export async function saveAccount({ owner, connectedBy, email, refreshToken, scope }) {
+  const r = await rest('google_accounts?on_conflict=owner,email', {
+    method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+    body: JSON.stringify({ owner, connected_by: connectedBy, email: email || '', refresh_token: refreshToken, scope: scope || '', updated_at: new Date().toISOString() }),
+  });
+  if (!r.ok) throw new HttpError(500, 'Couldn’t save the Google sign-in.' + SETUP_HINT);
+  const rows = await r.json();
+  return rows[0];
+}
+export async function setAccountEmail(id, email) {
+  const r = await rest('google_accounts?id=eq.' + q(id), { method: 'PATCH', body: JSON.stringify({ email }) });
+  return r.ok;
+}
+// Is this Google address also connected somewhere else (say, as the family account and as someone's own)?
+export async function emailUsedElsewhere(id, email) {
+  if (!email) return false;
+  const r = await rest('google_accounts?select=id&email=eq.' + q(email) + '&id=neq.' + q(id));
+  return !r.ok || (await r.json()).length > 0;
+}
+export async function deleteAccount(id) {
+  await rest('google_accounts?id=eq.' + q(id), { method: 'DELETE' });
+}
+
+// The Google account's email, from the id_token Google sends when 'openid email' was asked for.
+export function emailFromIdToken(idToken) {
+  try {
+    const part = String(idToken || '').split('.')[1];
+    const j = JSON.parse(Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    return String(j.email || '').toLowerCase();
+  } catch (e) { return ''; }
 }
 
 export async function googleToken(params) {

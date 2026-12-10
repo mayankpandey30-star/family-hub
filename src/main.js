@@ -95,7 +95,7 @@ async function saveMembers(m) {
 }
 let tt; function toast(msg, undo) { $('toastMsg').textContent = msg; const u = $('toastUndo'); u.hidden = !undo; u.onclick = () => { undo && undo(); $('toast').hidden = true; }; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => ($('toast').hidden = true), 5000); }
 
-/* ---------- Google (this person's own account, read only) ---------- */
+/* ---------- Google (read only): the family's shared accounts plus this person's own ---------- */
 // g.state: off (not set up) | idle (not connected) | loading | ok | expired | err
 const MAILQ_DEF = 'newer_than:14d -category:promotions -category:social (school OR appointment OR booking OR reminder OR invitation OR confirmed OR dentist OR doctor OR club OR party OR "parents evening")';
 S.mailQ = MAILQ_DEF; try { S.mailQ = localStorage.getItem('fh-mailq') || MAILQ_DEF; } catch (e) {}
@@ -103,10 +103,20 @@ S.g = { state: !G.configured() ? 'off' : G.serverMode() || G.hasToken() ? 'loadi
 S.mail = { items: null, at: 0 };
 S.cal = { cals: null, ev: {}, at: 0 };
 S.calSel = null; S.calMap = {};
-try { S.calSel = JSON.parse(localStorage.getItem('fh-calsel') || 'null'); S.calMap = JSON.parse(localStorage.getItem('fh-calmap') || '{}') || {}; } catch (e) {}
+S.calSeen = [];
+try { S.calSel = JSON.parse(localStorage.getItem('fh-calsel') || 'null'); S.calMap = JSON.parse(localStorage.getItem('fh-calmap') || '{}') || {}; S.calSeen = JSON.parse(localStorage.getItem('fh-calseen') || '[]') || []; } catch (e) {}
 let calRange = null, gTimer = null, gBusy = false;
-function saveCalPrefs() { try { localStorage.setItem('fh-calsel', JSON.stringify(S.calSel)); localStorage.setItem('fh-calmap', JSON.stringify(S.calMap)); } catch (e) {} }
-function selectedCals() { const c = S.cal.cals || []; if (Array.isArray(S.calSel)) return c.filter((x) => S.calSel.includes(x.id)); return c.filter((x) => x.primary || /family/i.test(x.summary || '')); }
+function saveCalPrefs() { try { localStorage.setItem('fh-calsel', JSON.stringify(S.calSel)); localStorage.setItem('fh-calmap', JSON.stringify(S.calMap)); localStorage.setItem('fh-calseen', JSON.stringify(S.calSeen)); } catch (e) {} }
+const calByDefault = (x) => x.primary || /family/i.test(x.summary || '');
+function selectedCals() { const c = S.cal.cals || []; if (Array.isArray(S.calSel)) return c.filter((x) => S.calSel.includes(x.id)); return c.filter(calByDefault); }
+// A newly connected account's main and "Family" calendars show straight away, even after ticking choices.
+function noteNewCals() {
+  const cals = S.cal.cals || [], seen = new Set(S.calSeen);
+  const fresh = cals.filter((c) => !seen.has(c.id));
+  if (!fresh.length) return;
+  if (Array.isArray(S.calSel) && S.calSeen.length) for (const c of fresh) if (calByDefault(c) && !S.calSel.includes(c.id)) S.calSel.push(c.id);
+  S.calSeen = [...seen, ...fresh.map((c) => c.id)]; saveCalPrefs();
+}
 function weekStart(off) { const n = new Date(), b = new Date(n.getFullYear(), n.getMonth(), n.getDate()); return addDays(b, -((b.getDay() + 6) % 7) + off * 7); }
 function wantRange() { const a = weekStart(Math.min(0, S.weekOff)); const b = addDays(weekStart(Math.max(0, S.weekOff)), 7); if (calRange && a >= calRange[0] && b <= calRange[1]) return calRange; return [addDays(a, -7), addDays(b, 35)]; }
 function gFail(e) { S.g = { state: G.isExpired(e) ? (G.serverMode() ? 'idle' : 'expired') : 'err', msg: G.isExpired(e) ? '' : errText(e) }; render(); }
@@ -124,7 +134,7 @@ function parseEvents(list, cal) {
 }
 async function loadCalEvents() {
   calRange = wantRange(); const ev = {};
-  await Promise.all(selectedCals().map(async (c) => { ev[c.id] = parseEvents(await G.listEvents(c.id, calRange[0], calRange[1]), c); }));
+  await Promise.all(selectedCals().map(async (c) => { ev[c.id] = parseEvents(await G.listEvents(c, calRange[0], calRange[1]), c); }));
   S.cal.ev = ev; S.cal.at = Date.now();
 }
 async function loadMail() { S.mail = { items: await G.searchMail(S.mailQ), at: Date.now() }; }
@@ -138,7 +148,7 @@ async function refreshGoogle() {
       if (S.g.state !== st) { S.g = { state: st, msg: S.g.msg || '' }; render(); }
       return;
     }
-    if (!S.cal.cals) S.cal.cals = await G.listCalendars();
+    if (!S.cal.cals) { S.cal.cals = await G.listCalendars(); noteNewCals(); }
     await Promise.all([loadCalEvents(), loadMail()]);
     S.g = { state: 'ok' }; render();
     clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
@@ -147,20 +157,27 @@ async function refreshGoogle() {
 // Signed in: finish a Google connection that has just come back from Google's page, then load.
 async function startGoogle() {
   if (!G.configured()) return;
-  try { if (await G.finishRedirect()) { S.cal.cals = null; toast('Google connected. It will stay connected for this login.'); } }
+  try { const r = await G.finishRedirect(); if (r) { S.cal.cals = null; toast(r.shared ? 'Family Google account connected. Everyone in the family will see it.' : 'Your Google account is connected. Only you will see it.'); } }
   catch (e) { S.g = { state: 'idle', msg: errText(e) }; render(); }
   refreshGoogle();
 }
-async function connectGoogle() {
-  try { await G.connect(); S.g = { state: 'loading' }; S.cal.cals = null; render(); refreshGoogle(); }
+async function connectGoogle(shared) {
+  try { await G.connect({ shared }); S.g = { state: 'loading' }; S.cal.cals = null; render(); refreshGoogle(); }
   catch (e) { S.g = { state: G.wasConnected() ? 'expired' : 'idle', msg: errText(e) }; render(); }
 }
-function disconnectGoogle() { G.disconnect().catch((e) => toast('Couldn’t fully disconnect Google: ' + errText(e))); clearInterval(gTimer); S.g = { state: 'idle' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render(); }
+async function disconnectGoogle(id) {
+  clearInterval(gTimer); S.g = { state: 'loading' }; S.cal = { cals: null, ev: {}, at: 0 }; S.mail = { items: null, at: 0 }; render();
+  try { await G.disconnect(id); } catch (e) { toast('Couldn’t fully disconnect Google: ' + errText(e)); }
+  if (!G.serverMode()) { S.g = { state: 'idle' }; render(); return; }
+  refreshGoogle();
+}
 function gEventsOn(d) { const k = ymd(d); const out = [], seen = new Set(); for (const c of selectedCals()) for (const e of (S.cal.ev[c.id] || [])) if (e.date === k && !seen.has(e.gid)) { seen.add(e.gid); const w = S.calMap[c.id]; const ev = { ...e, who: w && w !== 'all' ? [w] : [] }; if (forWho(ev)) out.push(ev); } return out; }
 function gPrompt(what) {
   const g = S.g;
   if (g.state === 'off') return '<p class="note">Google ' + what + ' isn’t set up for this app yet. SETUP.md, step 5, explains how.</p>';
-  if (g.state === 'idle') return '<p class="note">Show your Google ' + what + ' here? It only reads.' + (G.serverMode() ? ' Connect once and it stays connected for your login on every device.' : ' Only on this device.') + ' <button class="btn small ghost" data-gconnect="1">Connect Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
+  if (g.state === 'idle') return (G.serverMode()
+    ? '<p class="note">Show Google ' + what + ' here? It only reads. Connect the family’s Google account once and everyone sees it, or connect your own, which only you see. <button class="btn small ghost" data-gconnect="family">Connect family account</button> <button class="btn small ghost" data-gconnect="own">Connect my own</button></p>'
+    : '<p class="note">Show your Google ' + what + ' here? It only reads. Only on this device. <button class="btn small ghost" data-gconnect="own">Connect Google</button></p>') + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'expired') return '<p class="note">Google needs a quick tap to keep showing your ' + what + '. <button class="btn small ghost" data-gconnect="1">Refresh Google</button></p>' + (g.msg ? '<p class="note err">' + esc(g.msg) + '</p>' : '');
   if (g.state === 'err') return '<p class="note">Couldn’t load Google ' + what + ' just now: ' + esc(g.msg) + ' <button class="btn small ghost" data-gretry="1">Try again</button></p>';
   return '';
@@ -172,7 +189,7 @@ function mailHTML() {
   if (S.g.state !== 'ok' && S.g.state !== 'loading') h += gPrompt('email');
   const m = S.mail;
   if (m.items) {
-    h += m.items.length ? '<ul class="items">' + m.items.map((x, i) => '<li class="it"><span class="tx">' + esc(x.subject) + '<span class="sn">' + esc(x.from) + (x.snippet ? ' · ' + esc(x.snippet) : '') + '</span></span><div class="ma"><button class="btn small ghost" data-mailrem="' + i + '">+ Reminder</button><button class="btn small ghost" data-mailev="' + i + '">+ Event</button>' + (x.url ? '<a class="btn small ghost" href="' + esc(x.url) + '" target="_blank" rel="noopener">Open</a>' : '') + '</div></li>').join('') + '</ul>' : '<p class="empty">No family emails in the last two weeks.</p>';
+    h += m.items.length ? '<ul class="items">' + m.items.map((x, i) => '<li class="it"><span class="tx">' + esc(x.subject) + '<span class="sn">' + (x.account ? '<span class="gtag">' + esc(x.account) + '</span> ' : '') + esc(x.from) + (x.snippet ? ' · ' + esc(x.snippet) : '') + '</span></span><div class="ma"><button class="btn small ghost" data-mailrem="' + i + '">+ Reminder</button><button class="btn small ghost" data-mailev="' + i + '">+ Event</button>' + (x.url ? '<a class="btn small ghost" href="' + esc(x.url) + '" target="_blank" rel="noopener">Open</a>' : '') + '</div></li>').join('') + '</ul>' : '<p class="empty">No family emails in the last two weeks.</p>';
     if (m.at) h += '<p class="note">Checked ' + esc(new Date(m.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</p>';
   }
   if (S.g.state !== 'off') h += '<details><summary class="note" style="cursor:pointer;min-height:32px">Change what to look for</summary><form id="mailForm"><input name="q" value="' + esc(S.mailQ) + '" aria-label="Gmail search"><div class="acts" style="justify-content:flex-start"><button class="btn small">Save</button><button type="button" class="btn small ghost" data-mailreset="1">Reset</button></div></form></details>';
@@ -503,11 +520,25 @@ function accountSettings() {
   if (S.mode !== 'db') return '<div class="sechead" style="margin-top:32px"><h2>Sharing</h2></div><p class="note">Changes are saved in this browser only right now. Follow SETUP.md to turn on family logins so everyone shares the same calendar and lists.</p>';
   return '<div class="sechead" style="margin-top:32px"><h2>Invite your family</h2></div><div class="panel"><p class="note">Send everyone the link to this app. They create an account, choose “Joining your family?” and type this code:</p><p class="code">' + esc(S.hh.invite_code) + '</p><p class="note">Signed in as ' + esc(S.user?.email) + ' · ' + esc(S.hh.name) + '. <button class="linkish" data-signout="1">Sign out</button></p></div>';
 }
+// Server mode: the Google accounts this login can see. Family accounts show for everyone signed in to
+// the family; "only you" accounts show just for this login, on any device.
+function gAccountsSettings() {
+  if (!G.serverMode() || S.g.state === 'off') return '';
+  const accs = G.getAccounts();
+  let h = '<div class="sechead" style="margin-top:32px"><h2>Google accounts</h2></div><p class="note">Read only: the app can see calendars and email but never changes or sends anything. A family account is shared with everyone signed in to ' + esc(S.hh?.name || 'your family') + '. Your own accounts only show when you’re signed in.</p>';
+  if (accs.length) h += '<ul class="items panel gaccs">' + accs.map((a) => '<li class="it"><span class="tx" style="cursor:default">' + esc(a.email || 'Google account') + '<span class="sn">' + (a.shared ? 'Shared with the family' : 'Only you') + '</span></span><button class="btn small ghost" data-gdisconnect="' + esc(a.id) + '">Disconnect</button></li>').join('') + '</ul>';
+  else if (S.g.state === 'loading') h += '<p class="empty">Checking…</p>';
+  h += '<div class="acts" style="justify-content:flex-start"><button class="btn small ghost" data-gconnect="family">+ Family account</button><button class="btn small ghost" data-gconnect="own">+ My own account</button></div>';
+  if (S.g.msg) h += '<p class="note err">' + esc(S.g.msg) + '</p>';
+  return h;
+}
 function calSettings() {
-  let h = '<div class="sechead" style="margin-top:32px"><h2>Google calendars</h2>' + (S.g.state === 'ok' || S.g.state === 'expired' ? '<button class="btn small ghost" data-gdisconnect="1">Disconnect Google</button>' : '') + '</div>';
-  if (!S.cal.cals) return h + (calNote() || '<p class="empty">Loading your calendars…</p>');
+  const server = G.serverMode();
+  let h = gAccountsSettings() + '<div class="sechead" style="margin-top:32px"><h2>Google calendars</h2>' + (!server && (S.g.state === 'ok' || S.g.state === 'expired') ? '<button class="btn small ghost" data-gdisconnect="local">Disconnect Google</button>' : '') + '</div>';
+  if (!S.cal.cals) return h + ((server && S.g.state === 'idle' ? '<p class="empty">Connect a Google account above to choose calendars.</p>' : calNote()) || '<p class="empty">Loading your calendars…</p>');
   const sel = selectedCals().map((c) => c.id);
-  return h + '<p class="note">Tick the calendars to show, and say whose they are so the colours and person filter work. Google events are read only here. These choices are saved on this device.</p>' + calNote() + '<ul class="items cals panel">' + S.cal.cals.map((c) => '<li class="it"><input type="checkbox" data-calpick="' + esc(c.id) + '"' + (sel.includes(c.id) ? ' checked' : '') + ' aria-label="Show ' + esc(c.summary) + '"><span class="tx" style="cursor:default">' + esc(c.summary) + '</span><select data-calwho="' + esc(c.id) + '" aria-label="Whose calendar">' + optMembers(S.calMap[c.id] || 'all', 'Everyone') + '</select></li>').join('') + '</ul>';
+  const many = new Set(S.cal.cals.map((c) => c.acc)).size > 1;
+  return h + '<p class="note">Tick the calendars to show, and say whose they are so the colours and person filter work. Google events are read only here. These choices are saved on this device.</p>' + calNote() + '<ul class="items cals panel">' + S.cal.cals.map((c) => '<li class="it"><input type="checkbox" data-calpick="' + esc(c.id) + '"' + (sel.includes(c.id) ? ' checked' : '') + ' aria-label="Show ' + esc(c.summary) + '"><span class="tx" style="cursor:default">' + esc(c.summary) + (many && c.accEmail ? '<span class="sn">' + esc(c.accEmail) + (c.shared ? ' · family' : '') + '</span>' : '') + '</span><select data-calwho="' + esc(c.id) + '" aria-label="Whose calendar">' + optMembers(S.calMap[c.id] || 'all', 'Everyone') + '</select></li>').join('') + '</ul>';
 }
 function deviceSettings() {
   const wl = 'wakeLock' in navigator;
@@ -577,9 +608,9 @@ document.addEventListener('click', (e) => {
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
-  if (t.dataset.gconnect) { connectGoogle(); return; }
+  if (t.dataset.gconnect) { connectGoogle(t.dataset.gconnect === 'family'); return; }
   if (t.dataset.gretry) { S.g = { state: 'loading' }; render(); refreshGoogle(); return; }
-  if (t.dataset.gdisconnect) { disconnectGoogle(); return; }
+  if (t.dataset.gdisconnect) { disconnectGoogle(t.dataset.gdisconnect); return; }
   if (t.dataset.mailreset) { S.mailQ = MAILQ_DEF; try { localStorage.removeItem('fh-mailq'); } catch (x) {} t.blur(); refreshGoogle(); return; }
   if (t.dataset.mailrem || t.dataset.mailev) {
     const x = (S.mail.items || [])[+(t.dataset.mailrem || t.dataset.mailev)]; if (!x) return; const pre = S.who === 'all' ? [] : [S.who]; const td = ymd(new Date());
