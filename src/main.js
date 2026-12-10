@@ -945,7 +945,7 @@ function homeHTML() {
 }
 function homeTownSettings() {
   const t = homeSet().town;
-  return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : '') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
+  return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : 'Used for the weather and what to wear on Home. ') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
 }
 
 const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, vault: vVault, family: vFamily, board: vBoard };
