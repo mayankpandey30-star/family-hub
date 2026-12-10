@@ -831,7 +831,7 @@ const svgI = (p, sz) => '<svg width="' + (sz || 20) + '" height="' + (sz || 20) 
 const townFormHTML = (ph) => '<form class="add townForm"><input name="town" placeholder="' + esc(ph || 'Your town or city') + '" required aria-label="Home town" autocomplete="address-level2"><button class="btn">Save</button></form>';
 function wxHTML() {
   const t = homeSet().town;
-  if (!t) return '<section class="sec panel hwx"><div class="sechead"><h2>Weather and what to wear</h2></div><p class="note">Add your home town and each morning the app suggests what everyone should wear, from the forecast and their plans.</p>' + townFormHTML() + '</section>';
+  if (!t) return '<section class="sec panel hwx"><div class="sechead"><h2>Weather and what to wear</h2></div><p class="note">Add your home town and each morning the app suggests what everyone should wear, from the forecast and their plans.</p><a class="btn small ghost" href="#family" data-totown="1" style="text-decoration:none;display:inline-flex;align-items:center;margin-top:10px">Add your town in Family</a></section>';
   if (!S.wx.data) return '<section class="sec panel hwx"><p class="note">' + (S.wx.state === 'err' ? 'Couldn’t get the weather for ' + esc(t.name) + ' just now.' : 'Getting the forecast for ' + esc(t.name) + '…') + '</p></section>';
   const w = H.weatherSummary(S.wx.data, fmtT), tips = H.wearTips(S.wx.data, homeCtx());
   return '<section class="sec panel hwx"><div class="hwxtop"><span class="hwxi">' + svgI(WXI[w.icon] || WXI.cloud, 36) + '</span><div><p class="hwxnow">' + esc(w.now) + ' <span>' + esc(w.label) + '</span></p><p class="note">' + esc([w.rain, w.high && 'high ' + w.high, w.low && 'low ' + w.low].filter(Boolean).join(' · ')) + ' · ' + esc(t.name) + '</p></div></div>' +
@@ -945,7 +945,7 @@ function homeHTML() {
 }
 function homeTownSettings() {
   const t = homeSet().town;
-  return '<div class="sechead" style="margin-top:32px"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : '') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
+  return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : '') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
 }
 
 const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, vault: vVault, family: vFamily, board: vBoard };
@@ -1094,10 +1094,11 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown]'); if (!t) return;
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
+  if (t.dataset.totown) { e.preventDefault(); location.hash = '#family'; setTimeout(() => { $('hometown')?.scrollIntoView({ block: 'start' }); $('view').querySelector('.townForm input')?.focus({ preventScroll: true }); }, 50); return; }
   if (t.dataset.notown) { const r = homeSet(); const { town, ...rest } = r; put('events', { ...rest, id: HOMESET_ID, type: 'homeset', title: 'Home settings' }); toast('Weather turned off'); return; }
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
