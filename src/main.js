@@ -5,6 +5,7 @@ import { setupQuickAdd } from './quickadd.js';
 import * as SG from './suggest.js';
 import * as V from './vault.js';
 import * as H from './home.js';
+import * as PK from './packing.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 // To-do lists. Groceries used to be one of them; grocery items are still todos with list 'Groceries' (so
@@ -753,6 +754,46 @@ function tripPlan(t, trav) {
       (jobs.length ? '<div class="jobs"><span class="note">Often needed:</span> ' + jobs.map(([txt, days]) => '<button class="chip" data-tjob="' + esc(t.id) + '" data-text="' + esc(txt) + '" data-days="' + days + '">+ ' + esc(txt) + '</button>').join('') + '</div>' : '') + '</div>' +
     '</div>';
 }
+/* ---------- packing suggestions (see packing.js) ---------- */
+// Worked out on this device from who's going, how long for, where to and the weather there. Dismissed
+// suggestions are kept on the trip (packNo) so they don't come back; added ones carry their key (sug).
+S.pk = {}; S.pkOpen = {};
+document.addEventListener('toggle', (e) => { const d = e.target; if (d.classList?.contains('psug')) S.pkOpen[d.dataset.ptrip] = d.open; }, true);
+const PK_TTL = { forecast: 6 * 3600000, 'last-year': 7 * 864e5, none: 864e5 };
+function ensurePackWx(t) {
+  const sig = [t.title, t.date, tripEnd(t), homeSet().town?.lat || ''].join('|'), lk = 'fh-pack:' + t.id;
+  const cur = S.pk[t.id];
+  if (cur && cur.sig === sig && (cur.state === 'loading' || Date.now() - cur.at < 600000)) return;
+  try { const c = JSON.parse(localStorage.getItem(lk) || 'null'); if (c && c.sig === sig && Date.now() - c.at < PK_TTL[c.wx ? c.wx.src : 'none']) { S.pk[t.id] = { ...c, state: 'ok' }; return; } } catch (e) {}
+  S.pk[t.id] = { state: 'loading', sig, at: Date.now(), place: cur?.sig === sig ? cur.place : null, home: null, wx: cur?.sig === sig ? cur.wx : null };
+  (async () => {
+    const home = await PK.homePlace(homeSet().town).catch(() => null);
+    const place = await PK.findPlace(t).catch(() => null);
+    const wx = place ? await PK.tripWeather(place, t).catch(() => null) : null;
+    const r = { sig, at: Date.now(), place, home, wx };
+    try { localStorage.setItem(lk, JSON.stringify(r)); } catch (e) {}
+    S.pk[t.id] = { ...r, state: 'ok' }; if (S.view === 'trips') render();
+  })();
+}
+function packSugs(t, trav) {
+  const p = S.pk[t.id] || {};
+  const sugs = PK.suggestPacking(t, { trav, place: p.place, home: p.home, wx: p.wx });
+  return PK.stillToAdd(sugs, S.todos.filter((x) => x.trip === t.id && isPack(x)), t.packNo);
+}
+function packSugHTML(t, trav, groups, hasItems) {
+  if (tripEnd(t) < ymd(new Date())) return '';
+  ensurePackWx(t);
+  const p = S.pk[t.id] || {}, list = packSugs(t, trav);
+  if (!list.length) return '';
+  const where = p.place ? p.place.name + (p.wx ? ' · ' + PK.weatherLine(p.wx) : p.state === 'loading' ? ' · checking the weather…' : '') : p.state === 'loading' ? 'Checking the weather…' : 'Couldn’t place “' + t.title + '” on the map, so there’s no weather. Name the trip after the town or city.';
+  const rows = groups.map(([id, nm, col]) => {
+    const mine = list.filter((s) => s.who === id); if (!mine.length) return '';
+    return '<div class="psrow"><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4><div class="pchips">' + mine.map((s) => '<span class="pchip"' + (s.why ? ' title="' + esc(s.why) + '"' : '') + '><button class="pa" data-padd="' + esc(s.key) + '" data-trip="' + esc(t.id) + '">+ ' + esc(s.text) + '</button><button class="pn" data-pno="' + esc(s.key) + '" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(s.text) + '">×</button></span>').join('') + '</div></div>';
+  }).join('');
+  return '<details class="psug" data-ptrip="' + esc(t.id) + '"' + ((S.pkOpen[t.id] ?? hasItems < 5) ? ' open' : '') + '><summary><span class="wlab">Suggested · ' + list.length + '</span><span class="note">' + esc(where) + '</span></summary>' +
+    '<div class="psbar"><p class="note">From who’s going, ' + ((n) => (n === 1 ? '1 night' : n ? n + ' nights' : 'a day trip'))(Math.round((parse(tripEnd(t)) - parse(t.date)) / 864e5)) + (p.wx ? ' and the weather' : '') + '. Tap to add, × if you don’t need it.</p><button class="btn small" data-pall="' + esc(t.id) + '">Add all ' + list.length + '</button></div>' + rows + '</details>';
+}
+function addPackSug(t, s) { const id = uid(); put('todos', { id, trip: t.id, text: s.text, list: 'Packing', who: s.who ? [s.who] : [], due: '', done: false, sug: s.key, created: Date.now() }); return id; }
 function vTrips() {
   const td = ymd(new Date()), all = trips(), up = all.filter((t) => tripEnd(t) >= td), past = all.filter((t) => tripEnd(t) < td).reverse();
   const card = (t) => {
@@ -768,6 +809,7 @@ function vTrips() {
       tripPlan(t, trav) +
       '<div class="pack"><div class="sechead"><span class="wlab">Packing · ' + packed + ' of ' + items.length + ' packed</span></div>' +
       '<form class="add addpack" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Add something to pack…" required aria-label="Item"><select name="who" aria-label="For">' + groups.map(([id, nm]) => '<option value="' + esc(id) + '">' + esc(nm) + '</option>').join('') + '</select><button class="btn">Add</button></form>' +
+      packSugHTML(t, trav, groups, items.length) +
       '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div></div></section>';
   };
   return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + tfHTML() +
@@ -1194,7 +1236,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown]'); if (!t) return;
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
@@ -1231,6 +1273,16 @@ document.addEventListener('click', (e) => {
   if (t.dataset.sugadd) { addSuggestion(t.dataset.sugadd); return; }
   if (t.dataset.sugno) { dismissSuggestion(t.dataset.sugno); return; }
   if (t.dataset.sugall !== undefined) { S.sugAll = !S.sugAll; render(); return; }
+  if (t.dataset.padd || t.dataset.pno || t.dataset.pall) {
+    const tr = tripById(t.dataset.trip || t.dataset.pall); if (!tr) return;
+    const trav = whoArr(tr).length ? whoArr(tr).map(mem).filter(Boolean) : S.members, list = packSugs(tr, trav);
+    if (t.dataset.pall) { const ids = list.map((s) => addPackSug(tr, s)); toast('Added ' + ids.length + ' things to pack', () => ids.forEach((id) => del('todos', id))); return; }
+    const s = list.find((x) => x.key === (t.dataset.padd || t.dataset.pno)); if (!s) return;
+    if (t.dataset.padd) { addPackSug(tr, s); return; }
+    put('events', { ...tr, packNo: [...new Set([...(tr.packNo || []), s.key])] });
+    toast('Won’t suggest ' + s.text.replace(/ ×\d+$/, '') + ' again for this trip', () => { const x = tripById(tr.id); if (x) put('events', { ...x, packNo: (x.packNo || []).filter((k) => k !== s.key) }); });
+    return;
+  }
   if (t.dataset.tjob) { const tr = tripById(t.dataset.tjob); if (!tr) return; let due = ymd(addDays(parse(tr.date), -(+t.dataset.days || 0))); if (due < ymd(new Date())) due = ymd(new Date()); put('todos', { id: uid(), trip: tr.id, text: t.dataset.text, list: 'Trip', who: [], due, done: false, created: Date.now() }); return; }
   if (t.dataset.newtrip) { const td = ymd(new Date()); openDlg('events', { id: uid(), type: 'trip', title: '', date: td, until: td, who: [], bookings: '', notes: '', repeat: 'daily' }, true); return; }
   if (t.dataset.delbreak) { const all = termsRec()?.breaks || []; const gone = all.find((b) => b.start + '|' + (b.name || '') === t.dataset.delbreak); if (!gone) return; saveBreaks(all.filter((b) => b !== gone)); toast('Removed “' + (gone.name || 'holiday') + '”', () => saveBreaks([...(termsRec()?.breaks || []), gone])); return; }

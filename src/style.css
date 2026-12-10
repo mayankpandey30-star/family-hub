@@ -302,6 +302,24 @@ a.groc{text-decoration:none;color:var(--ink)}
 .packgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:8px 20px}
 .packgrid h4{margin:0 0 2px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px}
 .packgrid .empty{font-size:13px;color:var(--faint);padding:4px 0}
+.psug{margin:0 0 14px;padding:10px 14px 12px;border:1px solid var(--line);border-radius:12px;background:var(--sunk)}
+.psug summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;cursor:pointer;min-height:32px;list-style:none}
+.psug summary::-webkit-details-marker{display:none}
+.psug summary::after{content:"›";margin-left:auto;color:var(--faint);transition:transform .15s}
+.psug[open] summary::after{transform:rotate(90deg)}
+.psug summary .note{margin:0;font-size:13px}
+.psbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:4px 0 6px}
+.psbar .note{margin:0;font-size:12.5px;color:var(--faint)}
+.psrow{padding:8px 0 2px;border-top:1px solid var(--line)}
+.psrow:first-of-type{border-top:0}
+.psrow h4{margin:0 0 6px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px}
+.pchips{display:flex;flex-wrap:wrap;gap:6px}
+.pchip{display:inline-flex;align-items:stretch;border:1px solid var(--line2);border-radius:999px;background:var(--card);overflow:hidden}
+.pchip button{border:0;background:none;color:var(--ink);font:500 13px Inter,sans-serif;cursor:pointer;min-height:34px}
+.pchip .pa{padding:5px 4px 5px 12px}
+.pchip .pn{padding:0 11px 0 7px;color:var(--faint);font-size:15px}
+.pchip .pa:hover{color:var(--acc)}
+.pchip .pn:hover{color:var(--ink)}
 .b-trip{margin-left:auto;color:var(--ink);font-weight:600}
 /* trip finder: suggestions from booking emails and the calendar */
 .finder{margin-bottom:16px}
