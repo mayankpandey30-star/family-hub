@@ -355,3 +355,19 @@ dialog.qadlg{width:min(640px,96vw);max-height:92vh}
 .tgroup.overdue h3{color:var(--warn)}
 .ltag{display:inline-flex;align-items:center;font-size:11px;font-weight:500;color:var(--mute);background:var(--sunk);border-radius:5px;padding:0 6px}
 .diarysug .sn a{color:inherit;text-decoration:underline;text-decoration-color:var(--line2)}
+
+/* Vault: key dates, renewals and check-ups */
+.vrow{cursor:pointer}
+.vrow .tx{display:flex;flex-direction:column;gap:2px}
+.vrow .sn{font-size:13px;color:var(--mute);font-weight:400}
+.vrow .who{margin-top:2px}
+.vdot{width:4px;align-self:stretch;min-height:28px;border-radius:2px;background:var(--c);flex:none}
+.vflag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--acc);background:var(--accsoft);border-radius:999px;padding:2px 10px;white-space:nowrap}
+.vflag.late{color:var(--warn);background:var(--sunk)}
+.meta.soon{color:var(--ink)}
+.vquick{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:14px}
+.vquick .meta{margin-right:4px}
+.seg{display:flex;gap:4px}
+.vgroups{margin-top:4px}
+.vgroups h3 .dot{display:inline-block;vertical-align:middle}
+.vsoon{border-left:3px solid var(--acc)}

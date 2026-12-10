@@ -3,6 +3,7 @@ import * as G from './google.js';
 import * as TS from './tripscan.js';
 import { setupQuickAdd } from './quickadd.js';
 import * as SG from './suggest.js';
+import * as V from './vault.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
@@ -103,7 +104,7 @@ async function put(c, obj) {
 async function del(c, id) {
   const obj = S[c].find((x) => x.id === id); S[c] = S[c].filter((x) => x.id !== id); render();
   if (S.mode === 'db') { try { await store.deleteItem(S.hh.id, id); } catch (e) { toast('Couldn’t delete that.'); } } else saveLocal();
-  if (obj) toast('Deleted “' + (obj.title || obj.text) + '”', () => put(c, obj));
+  if (obj) toast('Deleted “' + (obj.type === 'vault' ? vName(obj) : obj.title || obj.text || 'that') + '”', () => put(c, obj));
 }
 async function saveMembers(m) {
   S.members = m; render();
@@ -246,7 +247,7 @@ function occurs(e, d) {
   if (r === 'termweekly') return d.getDay() === s.getDay() && !breakOn(d);
   return false;
 }
-const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat(gEventsOn(d)).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat(gEventsOn(d), celebrationsOn(d)).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
 const optMembers = (sel, allLabel) => '<option value="all"' + (sel === 'all' || !sel ? ' selected' : '') + '>' + allLabel + '</option>' + S.members.map((m) => '<option value="' + esc(m.id) + '"' + (sel === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('');
 
 /* ---------- header ---------- */
@@ -301,7 +302,7 @@ function vToday() {
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
+    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + vaultSoonPanel() + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><div style="display:flex;gap:6px"><button class="btn small ghost" data-new="todos">+ Add</button><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
 }
@@ -433,7 +434,7 @@ function diaryOcc() {
 }
 function suggestions() {
   const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, mail: r.mail, skip: r.done, items: S.todos });
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: vaultItems(), names: memNames }) });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
@@ -444,15 +445,15 @@ function sugRow(s) {
     return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(due) + ' · from the email ' + from + '</span>' + (s.trip ? '<span class="who">' + tripTag(s) + '</span>' : '') + '</span>' +
       '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
   }
-  const when = s.time ? 'Remind ' + (s.date === td ? 'today' : fmtD(s.date)) + ', ' + fmtT(s.time) : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date));
-  const ev = s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
+  const when = s.late ? 'Do it today' : s.time ? 'Remind ' + (s.date === td ? 'today' : fmtD(s.date)) + ', ' + fmtT(s.time) : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date));
+  const ev = s.sn ? s.sn + ' ' + fmtD(s.on) : s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
   return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(when) + ' · ' + esc(ev) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
     '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
 }
 function sugPanel(list, { limit, more } = {}) {
   if (!list.length || S.mode === 'loading') return '';
   const shown = S.sugAll ? list : list.slice(0, limit || 6), rest = list.length - shown.length;
-  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary and email</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
+  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary, email and Vault</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
     (rest > 0 ? '<button class="linkish" data-sugall="1">Show ' + rest + ' more</button>' : S.sugAll && list.length > (limit || 6) ? '<button class="linkish" data-sugall="1">Show fewer</button>' : '') + '</section>';
 }
 function markSuggestions(keys, on) {
@@ -779,7 +780,7 @@ async function applyWake() {
 }
 document.addEventListener('visibilitychange', applyWake);
 
-const VIEWS = { today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, family: vFamily, board: vBoard };
+const VIEWS = { today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, vault: vVault, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -798,9 +799,10 @@ function render() {
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
-  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? 'Vault date' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
-  if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
+  if (o.type === 'vault') h += vaultForm(o, picks);
+  else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'recipe') h += '<label for="f_t">Name</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_i">Ingredients (one per line)</label><textarea id="f_i" name="ingredients" rows="7">' + esc(o.ingredients) + '</textarea><label for="f_k">Link (optional)</label><input id="f_k" name="link" type="url" value="' + esc(o.link) + '" placeholder="https://"><label for="f_g">Tags (optional, comma separated)</label><input id="f_g" name="tags" value="' + esc(o.tags) + '" placeholder="Quick, Vegetarian"><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="Takeaway, leftovers, eating out…"><p class="note">Leave both empty to clear this day.</p>';
   else if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
@@ -818,16 +820,109 @@ df.addEventListener('submit', (e) => {
   if (cur.c === 'todos' && !o.due) o.time = '';
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
   if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
+  if (o.type === 'vault') { o.every = +o.every || 0; o.lead = +o.lead || 0; o.noYear = V.isCelebration(o) && fd.has('noYear'); }
   if (o.type === 'meal' && o.recipe) o.title = '';
   if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   const after = cur.after; put(cur.c, o); dlg.close(); cur = null; if (after) after(o);
 });
 df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; if (obj.type === 'trip') { S.todos.filter((x) => x.trip === obj.id).forEach((x) => del('todos', x.id)); } del(c, obj.id); } });
 
+/* ---------- the Vault: birthdays, renewals, expiry dates and check-ups (see vault.js) ---------- */
+// Vault items are items records (kind events, type vault). Birthdays and anniversaries also show as all-day
+// events on Today, Week and the board; everything else turns into a suggested to-do when it's time to act.
+S.vaultBy = 'cat'; try { S.vaultBy = localStorage.getItem('fh-vaultby') || 'cat'; } catch (e) {}
+const memNames = (ids) => (ids || []).map(mem).filter(Boolean).map((m) => m.name).join(' and ');
+const vaultItems = () => S.events.filter((e) => e.type === 'vault' && e.date);
+const vName = (v) => V.vaultName(v, memNames);
+const fmtDL = (s, year) => { const d = parse(s); return d.getDate() + ' ' + MON[d.getMonth()] + (year ? ' ' + d.getFullYear() : ''); };
+const todayStart = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+function celebrationsOn(d) {
+  const k = ymd(d);
+  return vaultItems().filter((v) => V.isCelebration(v) && forWho(v) && V.nextDate(v, d) === k).map((v) => {
+    const yrs = V.yearsAt(v, k);
+    return { id: v.id, title: vName(v) + (yrs ? (v.cat === 'birthday' ? ' (' + yrs + ')' : ' (' + yrs + (yrs === 1 ? ' year)' : ' years)')) : ''), date: k, time: '', end: '', who: whoArr(v), type: 'vault' };
+  });
+}
+function vWhen(st) {
+  const d = st.days;
+  if (d < 0) return 'Ran out ' + fmtDL(st.next, true);
+  if (d === 0) return 'Today'; if (d === 1) return 'Tomorrow';
+  if (d <= 60) return 'in ' + d + ' days';
+  if (d < 730) { const m = Math.round(d / 30.4); return 'in ' + m + (m === 1 ? ' month' : ' months'); }
+  return 'in ' + Math.round(d / 365) + ' years';
+}
+const vNow = (c) => ({ Renew: 'Renew now', Book: 'Book now', Compare: 'Shop around now', Review: 'Review now', Send: 'Send it in', Card: 'Get a card' }[c.todo('x').split(' ')[0]] || 'Sort it now');
+function vDetail(v, st) {
+  const c = V.catOf(v), every = V.everyOf(v), lab = (V.EVERY.find(([n]) => n === every) || [0, 'every ' + every + ' months'])[1].toLowerCase();
+  if (V.isCelebration(v)) { const yrs = V.yearsAt(v, st.next); return fmtDL(st.next) + (yrs ? (c.id === 'birthday' ? ' · turns ' + yrs : ' · ' + yrs + ' years') : ''); }
+  const what = c.expires ? (st.days < 0 ? 'Ran out ' : 'Runs out ') : c.renews ? 'Renews ' : 'Due ';
+  return what + fmtDL(st.next, true) + (st.state === 'later' || st.state === 'soon' ? ' · ' + ({ Compare: 'shop around', Send: 'send it', Card: 'card' }[c.todo('x').split(' ')[0]] || c.todo('x').split(' ')[0].toLowerCase()) + ' from ' + fmtDL(st.act, parse(st.act).getFullYear() !== new Date().getFullYear()) : '') + (every ? ' · ' + lab : '');
+}
+function vRow(v, st, compact) {
+  const c = V.catOf(v), flag = st.state === 'expired' ? '<span class="vflag late">' + (c.deadline ? 'Missed' : 'Expired') + '</span>' : st.state === 'act' && !V.isCelebration(v) ? '<span class="vflag">' + vNow(c) + '</span>' : '';
+  return '<li class="it vrow" data-edit="events" data-id="' + esc(v.id) + '" tabindex="0"><span class="vdot" style="--c:' + esc(firstColor(v)) + '"></span><span class="tx">' + esc(vName(v)) +
+    '<span class="sn">' + esc(vDetail(v, st)) + '</span>' + (compact ? '' : '<span class="who">' + whoTags(v) + (S.vaultBy === 'person' ? '<span class="ltag">' + esc(c.group) + '</span>' : '') + '</span>') + '</span>' +
+    flag + (st.state === 'expired' ? '' : '<span class="meta' + (st.days <= 14 ? ' soon' : '') + '">' + esc(vWhen(st)) + '</span>') + '</li>';
+}
+const vSort = (a, b) => (a.st.next || '9').localeCompare(b.st.next || '9');
+// What needs doing or is coming up soon: expired first, then by date.
+function vaultSoon(limitDays) {
+  const today = todayStart();
+  return vaultItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) }))
+    .filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= limitDays).sort(vSort);
+}
+function vaultSoonPanel() {
+  const l = vaultSoon(21); if (!l.length) return '';
+  return '<section class="sec panel vault"><div class="sechead"><h2>Coming up</h2><a class="btn small ghost" href="#vault" style="text-decoration:none;display:inline-flex;align-items:center">Vault</a></div><ul class="items">' + l.slice(0, 4).map(({ v, st }) => vRow(v, st, true)).join('') + '</ul>' + (l.length > 4 ? '<a class="linkish" href="#vault">' + (l.length - 4) + ' more in the Vault</a>' : '') + '</section>';
+}
+const VQUICK = ['birthday', 'anniversary', 'passport', 'licence', 'mot', 'carins', 'homeins', 'boiler', 'tvlicence', 'dentist', 'optician', 'contract'];
+function vVault() {
+  const today = todayStart(), all = vaultItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) })).sort(vSort);
+  const by = S.vaultBy === 'person' ? 'person' : 'cat';
+  const seg = '<div class="seg" role="group" aria-label="Group by"><button class="chip" data-vby="cat" aria-pressed="' + (by === 'cat') + '">By category</button><button class="chip" data-vby="person" aria-pressed="' + (by === 'person') + '">By person</button></div>';
+  const head = '<div class="sechead"><h2>Vault</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + (all.length ? seg : '') + '<button class="btn" data-vnew="">+ Add</button></div></div>' +
+    '<p class="note">Birthdays, renewals and check-ups the family can’t miss. When it’s time to act, a to-do is suggested on Today. Only names and dates are kept here, never passport, licence or policy numbers.</p>';
+  const used = new Set(vaultItems().map((v) => v.cat));
+  const ideas = VQUICK.filter((id) => !used.has(id) || id === 'birthday');
+  const quick = (lead) => '<div class="vquick">' + (lead ? '<span class="meta">' + lead + '</span>' : '') + ideas.map((id) => '<button class="chip" data-vnew="' + id + '">+ ' + esc(V.VCAT[id].label) + '</button>').join('') + '</div>';
+  if (!all.length) return head + '<div class="panel"><p class="empty">' + (vaultItems().length ? 'Nothing here for ' + esc(mem(S.who)?.name || 'this person') + ' yet.' : 'Nothing in the Vault yet. Start with the dates that would hurt to miss.') + '</p>' + quick('') + '</div>';
+  const soon = all.filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= 30);
+  let h = head + (soon.length ? '<section class="panel sec vault vsoon"><div class="sechead"><h3>Needs attention or coming up</h3><span class="meta">' + soon.length + '</span></div><ul class="items">' + soon.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>' : '');
+  let groups;
+  if (by === 'person') {
+    groups = S.members.map((m) => [m.name, all.filter(({ v }) => whoArr(v).includes(m.id)), m.color]).concat([['Whole family', all.filter(({ v }) => !whoArr(v).length), 'var(--fam)']]);
+  } else groups = V.VGROUPS.map((g) => [g, all.filter(({ v }) => V.catOf(v).group === g)]);
+  h += '<div class="lists vgroups">' + groups.filter(([, l]) => l.length).map(([g, l, col]) => '<section class="panel vault"><div class="sechead"><h3>' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span> ' : '') + esc(g) + ' <span class="meta">' + l.length + '</span></h3></div><ul class="items">' + l.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>').join('') + '</div>';
+  return h + (ideas.length ? quick('Add') : '');
+}
+function vDateLabel(c) { return c.id === 'birthday' ? 'Date of birth' : V.isCelebration(c) ? 'Date' : c.expires ? 'Expiry date' : c.renews ? 'Renewal date' : c.deadline ? 'Deadline' : c.every ? 'Next due' : 'Date'; }
+function vaultForm(o, picks) {
+  const c = V.catOf(o), every = V.everyOf(o), lead = o.lead === '' || o.lead == null ? c.lead : +o.lead;
+  const opt = (pairs, sel) => pairs.map(([n, l]) => '<option value="' + n + '"' + (n === sel ? ' selected' : '') + '>' + l + '</option>').join('') + (pairs.some(([n]) => n === sel) ? '' : '<option value="' + sel + '" selected>' + sel + '</option>');
+  return '<label for="f_vc">What kind</label><select id="f_vc" name="cat">' + V.VGROUPS.map((g) => '<optgroup label="' + g + '">' + V.VCATS.filter((x) => x.group === g).map((x) => '<option value="' + x.id + '"' + (x.id === c.id ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') + '</optgroup>').join('') + '</select>' +
+    '<label for="f_t" id="f_tl">' + esc(c.name || 'Name (optional)') + '</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="' + esc(c.ph || '') + '">' +
+    '<label for="f_d" id="f_dl">' + vDateLabel(c) + '</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required>' +
+    '<label class="switch" id="f_nyw"' + (V.isCelebration(c) ? '' : ' hidden') + '><input type="checkbox" name="noYear"' + (o.noYear ? ' checked' : '') + '> Don’t know the year (any year will do)</label>' +
+    '<div class="row2"><div><label for="f_ev">Comes round</label><select id="f_ev" name="every">' + opt(V.EVERY, every) + '</select></div><div><label for="f_ld">Suggest a to-do</label><select id="f_ld" name="lead">' + opt(V.LEADS, lead) + '</select></div></div>' +
+    picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked for the whole family or the house.') +
+    '<label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '" placeholder="Where it’s kept, who it’s with"><p class="note">Keep document and policy numbers out. Names and dates are all the Vault needs.</p>';
+}
+// Picking a different kind in the form updates the labels and the usual timings.
+df.addEventListener('change', (e) => {
+  if (e.target.id !== 'f_vc') return;
+  const c = V.VCAT[e.target.value] || V.VCAT.other;
+  $('f_tl').textContent = c.name || 'Name (optional)'; $('f_t').placeholder = c.ph || ''; $('f_dl').textContent = vDateLabel(c);
+  $('f_nyw').hidden = !V.isCelebration(c); $('f_ev').value = String(c.every); $('f_ld').value = String(c.lead);
+});
+function newVault(cat) {
+  const c = V.VCAT[cat] || V.VCAT.birthday;
+  openDlg('events', { id: uid(), type: 'vault', cat: c.id, title: '', date: '', who: S.who === 'all' ? [] : [S.who], every: c.every, lead: c.lead, noYear: false, notes: '' }, true);
+}
+
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
@@ -853,6 +948,8 @@ document.addEventListener('click', (e) => {
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
   if (t.dataset.tcat !== undefined) { S.todoCat = t.dataset.tcat; render(); return; }
+  if (t.dataset.vnew !== undefined) { newVault(t.dataset.vnew); return; }
+  if (t.dataset.vby) { S.vaultBy = t.dataset.vby; try { localStorage.setItem('fh-vaultby', S.vaultBy); } catch (x) {} render(); return; }
   if (t.dataset.tfscan) { scanTrips(true); return; }
   if (t.dataset.sugadd) { addSuggestion(t.dataset.sugadd); return; }
   if (t.dataset.sugno) { dismissSuggestion(t.dataset.sugno); return; }

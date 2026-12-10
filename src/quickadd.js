@@ -4,9 +4,10 @@
 // opens the usual form first. The server side is api/ai/add.js; each read counts toward the family's
 // monthly cap. Android can share straight in when the app is installed (see public/sw.js).
 import { htmlToText } from './tripscan.js';
+import * as V from './vault.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school', vault: 'Vault' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'vault' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -105,6 +106,12 @@ export function setupQuickAdd(app) {
       }
       case 'recipe': return { c: 'events', obj: { id: uid(), type: 'recipe', title: it.title, ingredients: (it.ingredients || []).join('\n'), link: it.link, tags: '', notes: it.notes } };
       case 'meal': { const id = 'meal-' + it.date, was = S.events.find((e) => e.id === id); return { c: 'events', obj: { id, type: 'meal', date: it.date, recipe: it.recipe_id, title: it.recipe_id ? '' : it.title }, was }; }
+      case 'vault': {
+        const c = V.VCAT[it.vault_type] || V.VCAT.other, noYear = /^1900-/.test(it.date);
+        const date = noYear ? ymd(new Date()).slice(0, 4) + it.date.slice(4) : it.date;
+        const title = c.id === 'birthday' && who.length === 1 && app.mem(who[0])?.name === it.title ? '' : it.title;
+        return { c: 'events', obj: { id: uid(), type: 'vault', cat: c.id, title, date, who, every: c.every, lead: c.lead, noYear: noYear && c.group === 'Celebrations', notes: it.notes } };
+      }
       case 'school_holiday': return { holiday: { name: it.title, start: it.date, end: it.end_date && it.end_date >= it.date ? it.end_date : it.date } };
     }
     return null;
@@ -117,13 +124,14 @@ export function setupQuickAdd(app) {
     if (it.kind === 'reminder') bits.push(when(it.date, it.time), trip ? trip.title + ' trip' : '');
     if (it.kind === 'trip' || it.kind === 'school_holiday') bits.push(fmtD(it.date) + (it.end_date && it.end_date !== it.date ? ' to ' + fmtD(it.end_date) : ''));
     if (it.kind === 'booking' && trip) bits.push('Adds to the ' + trip.title + ' trip');
+    if (it.kind === 'vault') { const c = V.VCAT[it.vault_type] || V.VCAT.other; bits.push(c.label, it.date ? (/^1900-/.test(it.date) ? fmtD(ymd(new Date()).slice(0, 4) + it.date.slice(4)).replace(/^\w+ /, '') : fmtD(it.date)) : ''); }
     if (it.kind === 'recipe') bits.push((it.ingredients || []).length + ' ingredients');
     if (it.kind === 'meal') { bits.push(fmtD(it.date)); const was = S.events.find((e) => e.id === 'meal-' + it.date); if (was && app.mealName(was)) bits.push('replaces ' + app.mealName(was)); }
     if (it.kind !== 'school_holiday' && it.kind !== 'recipe' && it.kind !== 'booking') bits.push(names(it.who) || 'everyone');
     if (it.notes && it.kind !== 'trip' && it.kind !== 'booking') bits.push(it.notes);
     return bits.filter(Boolean).join(' · ');
   }
-  const mealTitle = (it) => (it.kind === 'meal' && it.recipe_id ? app.recipes().find((r) => r.id === it.recipe_id)?.title || it.title : it.title);
+  const mealTitle = (it) => (it.kind === 'vault' ? V.vaultName({ cat: it.vault_type, title: it.title, who: it.who }, names) : it.kind === 'meal' && it.recipe_id ? app.recipes().find((r) => r.id === it.recipe_id)?.title || it.title : it.title);
 
   function addOne(card, edited) {
     const it = card.it, b = build(it);
