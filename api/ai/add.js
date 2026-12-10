@@ -24,11 +24,11 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['kind', 'title', 'date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link', 'vault_type'],
+        required: ['kind', 'title', 'date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link', 'vault_type', 'meal_slot'],
         properties: {
           kind: { type: 'string', enum: KINDS },
-          title: str('Event name, to-do or reminder wording, grocery item, trip destination city, booking line, recipe name, dinner or holiday name. Short and clear, like the family would write it.'),
-          date: str('YYYY-MM-DD: event day, to-do due date, reminder day, trip start, dinner day, holiday start. Empty if none.'),
+          title: str('Event name, to-do or reminder wording, grocery item, trip destination city, booking line, recipe name, meal or holiday name. Short and clear, like the family would write it.'),
+          date: str('YYYY-MM-DD: event day, to-do due date, reminder day, trip start, meal day, holiday start. Empty if none.'),
           end_date: str('YYYY-MM-DD: last day of a trip or holiday, or the last date a repeating event happens. Otherwise empty.'),
           time: str('HH:MM 24-hour start time or reminder time, or empty.'),
           end_time: str('HH:MM 24-hour end time, or empty.'),
@@ -36,7 +36,8 @@ const SCHEMA = {
           who: { type: 'array', items: { type: 'string' }, description: 'Ids of the family members this is for. Empty means the whole family or not known.' },
           list: str('For a to-do: the list it belongs on (one of the family\'s lists if one fits). Otherwise empty.'),
           trip_id: str('Id of one of the family\'s existing trips this belongs to (bookings, and trip to-dos or reminders), or empty.'),
-          recipe_id: str('For a dinner: id of one of the family\'s recipes if it matches, or empty.'),
+          recipe_id: str('For a meal: id of one of the family\'s recipes if it matches, or empty.'),
+          meal_slot: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snacks', ''], description: 'For a meal: which meal of the day it is. Dinner if not said. Otherwise empty.' },
           ingredients: { type: 'array', items: { type: 'string' }, description: 'For a recipe: its ingredients, one per entry with amounts. Otherwise empty.' },
           notes: str('Useful detail in a few words: place, what to bring, booking reference, cost. Or empty.'),
           vault_type: { type: 'string', enum: [...VAULT_TYPES, ''], description: 'For a vault item: which kind of key date it is. Otherwise empty.' },
@@ -57,7 +58,7 @@ Kinds of item:
 - trip: a new journey or holiday away from home that is not one of the family's existing trips. Title is the destination city, date and end_date its first and last days, notes the bookings.
 - booking: a flight, train, hotel, car hire or similar for one of the family's existing trips. Set trip_id. Title is one line such as "Flight BA123 London to Lisbon 07:15, ref ABC123".
 - recipe: a recipe to keep, with its ingredients.
-- meal: a dinner planned for a particular day.
+- meal: a breakfast, lunch, dinner or snacks planned for a particular day. Set meal_slot.
 - school_holiday: a day or days with no school (half term, INSET days, bank holidays from a school letter). Title is its name.
 - vault: a key date to keep track of: a birthday or anniversary, when a passport, driving licence, visa or GHIC card runs out, the car's MOT, insurance, tax, service or breakdown cover, home insurance, boiler service, TV licence, a contract or subscription renewing, a dentist check-up or eye test that is due, a vaccination, or a school application deadline. Set vault_type. date is the birthday, expiry, renewal or due date. For a birthday, title is the person's name (and who their id if they are in the family); if the year of birth isn't known use 1900 as the year. For a car, title is the car (make or nickname). Use vault for these rather than an event or todo.
 - Never copy passport, driving licence, policy, account or card numbers into any field. Names and dates are enough.
@@ -104,6 +105,7 @@ export function cleanItems(items, ctx) {
       list: clip(x.list, 40).trim(), trip_id: tripIds.has(x.trip_id) ? x.trip_id : '', recipe_id: recipeIds.has(x.recipe_id) ? x.recipe_id : '',
       ingredients: (Array.isArray(x.ingredients) ? x.ingredients : []).map((s) => clip(s, 120).trim()).filter(Boolean).slice(0, 60),
       vault_type: VAULT_TYPES.includes(x.vault_type) ? x.vault_type : '',
+      meal_slot: x.kind === 'meal' ? (['breakfast', 'lunch', 'dinner', 'snacks'].includes(x.meal_slot) ? x.meal_slot : 'dinner') : '',
       notes: clip(x.notes, 400).trim(), link: /^https:\/\//.test(String(x.link || '')) ? clip(x.link, 500) : '',
     };
     if (!it.title) continue;
@@ -125,7 +127,7 @@ export function cleanItems(items, ctx) {
 function contextText(ctx) {
   return '<family>\nToday is ' + (ctx.weekday ? ctx.weekday + ' ' : '') + ctx.today + '.\n' +
     'Family members: ' + (ctx.members.map((m) => m.name + (m.role ? ' (' + m.role + ')' : '') + ' id=' + m.id).join('; ') || 'not given') + '\n' +
-    'To-do lists: ' + (ctx.lists.join(', ') || 'Home, Groceries') + '\n' +
+    'To-do lists: ' + (ctx.lists.join(', ') || 'Home') + '\n' +
     'Existing trips: ' + (ctx.trips.map((t) => t.title + ' ' + t.date + ' to ' + (t.until || t.date) + ' id=' + t.id).join('; ') || 'none') + '\n' +
     'Recipes: ' + (ctx.recipes.map((r) => r.title + ' id=' + r.id).join('; ') || 'none') + '\n</family>';
 }

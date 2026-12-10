@@ -7,7 +7,11 @@ import * as V from './vault.js';
 import * as H from './home.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
-const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
+// To-do lists. Groceries used to be one of them; grocery items are still todos with list 'Groceries' (so
+// nothing had to move in the database), but they now live on the Meals tab, not in To-dos.
+const LISTS = ['Home', 'School', 'Errands'];
+const GROC = 'Groceries';
+const isGroc = (x) => !!x && !x.trip && x.list === GROC;
 const COLS = store.COLS;
 // mode: loading | local (this device only) | auth (signed out) | setup (no family yet) | db (shared)
 const S = { members: DEF_MEMBERS.map((m) => ({ ...m })), events: [], todos: [], reminders: [], who: 'all', view: 'home', weekOff: 0, mode: 'loading', hh: null, user: null, authView: 'in', authMsg: '', authErr: '' };
@@ -100,13 +104,17 @@ async function reloadShared() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { scheduleReload(); refreshGoogle(); } });
 
 async function put(c, obj) {
-  const i = S[c].findIndex((x) => x.id === obj.id); if (i >= 0) S[c][i] = obj; else S[c].push(obj); render();
+  const i = S[c].findIndex((x) => x.id === obj.id), prev = i >= 0 ? S[c][i] : null; if (i >= 0) S[c][i] = obj; else S[c].push(obj);
+  if (c === 'events') mealChanged(prev, obj);
+  render();
   if (S.mode === 'db') { try { await store.putItem(S.hh.id, c, obj); } catch (e) { toast('Couldn’t save that. Check your connection.'); } } else saveLocal();
 }
-async function del(c, id) {
-  const obj = S[c].find((x) => x.id === id); S[c] = S[c].filter((x) => x.id !== id); render();
+async function del(c, id, quiet) {
+  const obj = S[c].find((x) => x.id === id); S[c] = S[c].filter((x) => x.id !== id);
+  if (c === 'events' && obj) mealChanged(obj, null);
+  render();
   if (S.mode === 'db') { try { await store.deleteItem(S.hh.id, id); } catch (e) { toast('Couldn’t delete that.'); } } else saveLocal();
-  if (obj) toast('Deleted “' + (obj.type === 'vault' ? vName(obj) : obj.title || obj.text || 'that') + '”', () => put(c, obj));
+  if (obj && !quiet) toast('Deleted “' + (obj.type === 'vault' ? vName(obj) : obj.type === 'meal' ? mealName(obj) || 'that' : obj.title || obj.text || 'that') + '”', () => put(c, obj));
 }
 async function saveMembers(m) {
   S.members = m; render();
@@ -300,7 +308,7 @@ function vToday() {
   const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
   const evs = eventsOn(d);
   let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 class="daylabel">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
-  const todos = S.todos.filter((t) => !isPack(t) && !t.done && forWho(t)).sort(todoSort).slice(0, 10);
+  const todos = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && forWho(t)).sort(todoSort).slice(0, 10);
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
@@ -310,9 +318,9 @@ function vToday() {
 }
 /* weekly planner: dinner and what's due, under each day's events */
 function planExtras(d, k) {
-  const ml = mealName(mealOn(d));
-  const due = S.todos.filter((t) => t.due === k && forWho(t)).sort(todoSort).map((t) => ['todos', t, t.text + (t.time ? ' · ' + fmtT(t.time) : '')]);
-  let h = '<div class="wplan"><div class="wsec"><span class="wlab">Dinner</span><button class="wdin' + (ml ? '' : ' empty') + '" data-meal="' + k + '">' + (ml ? esc(ml) : 'Plan dinner') + '</button></div>';
+  const ms = SLOTS.map(([sl, l]) => [sl, l, mealName(mealAt(k, sl))]).filter(([sl, , nm]) => nm || sl === 'dinner'), multi = ms.length > 1;
+  const due = S.todos.filter((t) => t.due === k && !isGroc(t) && forWho(t)).sort(todoSort).map((t) => ['todos', t, t.text + (t.time ? ' · ' + fmtT(t.time) : '')]);
+  let h = '<div class="wplan"><div class="wsec"><span class="wlab">' + (multi ? 'Meals' : 'Dinner') + '</span>' + ms.map(([sl, l, nm]) => '<button class="wdin' + (nm ? '' : ' empty') + '" data-meal="' + k + '|' + sl + '">' + (nm ? (multi ? '<span class="wsl">' + l + '</span>' : '') + esc(nm) : 'Plan dinner') + '</button>').join('') + '</div>';
   if (due.length) h += '<div class="wsec"><span class="wlab">Due</span>' + due.map(([c, o, tx]) => '<label class="cb' + (o.done ? ' on' : '') + '"><input type="checkbox" data-tog="' + c + '" data-id="' + esc(o.id) + '"' + (o.done ? ' checked' : '') + '><span>' + esc(tx) + '</span></label>').join('') + '</div>';
   return h + '</div>';
 }
@@ -326,12 +334,12 @@ function vWeek() {
   const end = addDays(start, 6);
   return '<div class="sechead"><h2>' + MON[start.getMonth()] + ' ' + start.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-wk="-1">← Prev</button><button class="btn small ghost" data-wk="0">This week</button><button class="btn small ghost" data-wk="1">Next →</button><button class="btn small" data-new="events" data-date="' + ymd(S.weekOff ? start : base) + '">+ Event</button></div></div>' + calNote() + '<div class="week">' + cols + '</div>';
 }
-// The To-dos tab can be narrowed to one category: a list name (Home, Groceries…) or 'trip:<id>'.
+// The To-dos tab can be narrowed to one category: a list name (Home, School…) or 'trip:<id>'.
 S.todoCat = '';
 const todoCatOf = (t) => (t.trip ? 'trip:' + t.trip : t.list || 'Home');
 const upcomingTrips = () => { const td = ymd(new Date()); return trips().filter((t) => tripEnd(t) >= td); };
 function vTodos() {
-  const all = S.todos.filter((t) => !isPack(t) && (!t.trip || tripById(t.trip)));
+  const all = S.todos.filter((t) => !isPack(t) && !isGroc(t) && (!t.trip || tripById(t.trip)));
   const lists = [...new Set([...LISTS, ...all.filter((t) => !t.trip).map((t) => t.list || 'Home')])];
   const tripCats = trips().filter((t) => all.some((x) => x.trip === t.id) || S.todoCat === 'trip:' + t.id);
   if (S.todoCat && !lists.includes(S.todoCat) && !tripCats.some((t) => 'trip:' + t.id === S.todoCat)) S.todoCat = '';
@@ -349,7 +357,7 @@ function vTodos() {
   const catBar = '<div class="chips tcats">' + chip('', 'All') + lists.map((l) => chip(l, esc(l))).join('') + tripCats.map((t) => chip('trip:' + t.id, esc(t.title) + ' trip')).join('') + '</div>';
   const curTrip = cat.startsWith('trip:') ? tripById(cat.slice(5)) : null;
   return '<div class="sechead"><h2>To-dos</h2></div>' + catBar +
-    '<form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="Category">' + lists.map((l) => '<option' + (cat === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + upcomingTrips().concat(curTrip && !upcomingTrips().includes(curTrip) ? [curTrip] : []).map((t) => '<option value="trip:' + esc(t.id) + '"' + (cat === 'trip:' + t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
+    '<form class="add" id="addTodo"><input name="text" placeholder="Add a to-do…" required aria-label="To-do"><select name="list" aria-label="Category">' + lists.map((l) => '<option' + (cat === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + upcomingTrips().concat(curTrip && !upcomingTrips().includes(curTrip) ? [curTrip] : []).map((t) => '<option value="trip:' + esc(t.id) + '"' + (cat === 'trip:' + t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
     (cat ? '' : sugPanel(sugFor(null), { limit: 6 })) +
     (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
     '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>';
@@ -363,41 +371,125 @@ function vFamily() {
 /* week starts on Monday */
 const mondayOf = (d) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
 
-/* ---------- meals: recipes (type recipe) and one dinner per day (type meal, id meal-YYYY-MM-DD) ---------- */
+/* ---------- meals: a plan for each day, the groceries list and recipes ---------- */
+// Recipes are items kind events, type recipe. A planned meal is type meal, one per day and slot. Dinner keeps
+// the original id meal-YYYY-MM-DD, so dinners planned before there were slots need no change; breakfast, lunch
+// and snacks are meal-YYYY-MM-DD-breakfast (and so on) with slot set.
+// Groceries are todos with list 'Groceries'. Ones the app adds from a planned recipe carry auto: true and
+// meals: [ids of the planned meals that need them]. When a meal is changed or cleared, an auto item no other
+// meal needs is taken off again, unless it was ticked. Things typed in by hand are never removed by the app.
+const SLOTS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snacks', 'Snacks']];
+const SLOT_LABEL = Object.fromEntries(SLOTS);
+const SLOT_PH = { breakfast: 'Porridge, toast, eggs…', lunch: 'Sandwiches, soup, leftovers…', dinner: 'Takeaway, leftovers, eating out…', snacks: 'Fruit, crackers, yoghurt…' };
+const mealId = (k, slot) => 'meal-' + k + (slot && slot !== 'dinner' ? '-' + slot : '');
+const slotOf = (m) => (m && SLOT_LABEL[m.slot] ? m.slot : 'dinner');
 const recipes = () => S.events.filter((e) => e.type === 'recipe').sort((a, b) => (a.title || '').localeCompare(b.title || ''));
-const mealOn = (d) => S.events.find((e) => e.id === 'meal-' + ymd(d));
+const mealAt = (k, slot) => S.events.find((e) => e.id === mealId(k, slot));
+const mealOn = (d, slot) => mealAt(ymd(d), slot);
 const mealRecipe = (m) => (m && m.recipe ? S.events.find((e) => e.id === m.recipe) : null);
 const mealName = (m) => (m ? (mealRecipe(m)?.title || m.title || '') : '');
 const ingList = (r) => String(r?.ingredients || '').split('\n').map((x) => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean);
 const tagList = (r) => String(r?.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
+const normI = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const openGroc = () => S.todos.filter((t) => isGroc(t) && !t.done);
+const autoGroc = () => homeSet().autoGroc !== false;
 let mealOff = 0, recipeTag = '';
-function weekIngredients(mon) {
-  const out = [], seen = new Set();
-  for (let i = 0; i < 7; i++) for (const x of ingList(mealRecipe(mealOn(addDays(mon, i))))) { const k = x.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(x); } }
-  return out;
+S.mealTab = 'plan';
+
+// Keeps the Groceries list in step when a planned meal (or a planned recipe's ingredients) changes.
+// Runs only on the device where the change was made, so the list is never filled twice.
+function mealChanged(prev, obj) {
+  const o = obj || prev; if (!o) return;
+  const td = ymd(todayStart());
+  if (o.type === 'recipe') {
+    if (!prev || !obj) return;
+    const a = ingList(prev), b = ingList(obj); if (a.join('\n') === b.join('\n')) return;
+    let n = 0; for (const m of S.events.filter((e) => e.type === 'meal' && e.recipe === obj.id && e.date >= td)) n += syncGroc(m.id, a, b);
+    if (n) toast(n + (n === 1 ? ' ingredient' : ' ingredients') + ' added to Groceries');
+    return;
+  }
+  if (o.type !== 'meal') return;
+  const n = syncGroc(o.id, prev ? ingList(mealRecipe(prev)) : [], obj && obj.date >= td ? ingList(mealRecipe(obj)) : []);
+  if (n) toast(n + (n === 1 ? ' ingredient' : ' ingredients') + ' for ' + mealName(obj) + ' added to Groceries', () => { for (const t of S.todos.filter((x) => isGroc(x) && x.auto && !x.done && (x.meals || []).length === 1 && x.meals[0] === obj.id)) del('todos', t.id, true); });
+}
+function syncGroc(id, before, after) {
+  const B = new Map(before.map((x) => [normI(x), x])), A = new Map(after.map((x) => [normI(x), x]));
+  for (const k of B.keys()) if (!A.has(k)) {
+    for (const t of openGroc().filter((x) => (x.meals || []).includes(id) && normI(x.text) === k)) {
+      const meals = t.meals.filter((x) => x !== id);
+      if (t.auto && !meals.length) del('todos', t.id, true); else put('todos', { ...t, meals });
+    }
+  }
+  if (!autoGroc()) return 0;
+  let n = 0;
+  for (const [k, x] of A) if (!B.has(k)) {
+    const have = openGroc().find((t) => normI(t.text) === k);
+    if (have) { if (!(have.meals || []).includes(id)) put('todos', { ...have, meals: [...(have.meals || []), id] }); }
+    else { put('todos', { id: uid(), text: x, list: GROC, who: [], due: '', done: false, created: Date.now(), auto: true, meals: [id] }); n++; }
+  }
+  return n;
+}
+// Ingredients of the meals planned for a week (from today on) that aren't on the list yet.
+function weekMissing(mon) {
+  const td = ymd(todayStart()), have = new Set(openGroc().map((t) => normI(t.text))), out = new Map();
+  for (let i = 0; i < 7; i++) {
+    const k = ymd(addDays(mon, i)); if (k < td) continue;
+    for (const [s] of SLOTS) { const m = mealAt(k, s); for (const x of ingList(mealRecipe(m))) { const n = normI(x); if (have.has(n)) continue; if (!out.has(n)) out.set(n, { text: x, meals: [] }); out.get(n).meals.push(m.id); } }
+  }
+  return [...out.values()];
 }
 function addWeekToGroceries(mon) {
-  const have = new Set(S.todos.filter((t) => !t.done && (t.list || 'Home') === 'Groceries').map((t) => String(t.text).toLowerCase()));
-  const add = weekIngredients(mon).filter((x) => !have.has(x.toLowerCase())).map((x) => ({ id: uid(), text: x, list: 'Groceries', who: [], due: '', done: false, created: Date.now() }));
-  if (!add.length) { toast('Groceries already has everything for this week.'); return; }
+  const add = weekMissing(mon).map((x) => ({ id: uid(), text: x.text, list: GROC, who: [], due: '', done: false, created: Date.now(), auto: true, meals: x.meals }));
+  if (!add.length) { toast('Groceries already has everything for these meals.'); return; }
   add.forEach((t) => put('todos', t));
-  toast('Added ' + add.length + (add.length === 1 ? ' item' : ' items') + ' to Groceries', () => add.forEach((t) => del('todos', t.id)));
+  toast('Added ' + add.length + (add.length === 1 ? ' item' : ' items') + ' to Groceries', () => add.forEach((t) => del('todos', t.id, true)));
 }
+const weekWord = (mon) => (mealOff === 0 ? 'this week' : mealOff === 1 ? 'next week' : 'the week of ' + MON[mon.getMonth()] + ' ' + mon.getDate());
 function vMeals() {
-  const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(today), mon = addDays(mondayOf(today), mealOff * 7), end = addDays(mon, 6);
+  const tab = S.mealTab, n = openGroc().length;
+  const seg = '<div class="seg mtabs" role="group" aria-label="Meals">' + [['meals', 'plan', 'Plan'], ['groceries', 'groceries', 'Groceries' + (n ? ' <span class="cnt">' + n + '</span>' : '')], ['recipes', 'recipes', 'Recipes']].map(([h, v, l]) => '<a class="chip" href="#' + h + '" aria-pressed="' + (tab === v) + '">' + l + '</a>').join('') + '</div>';
+  return '<div class="sechead"><h2>Meals</h2>' + seg + '</div>' + (tab === 'groceries' ? vGroceries() : tab === 'recipes' ? vRecipes() : vMealPlan());
+}
+function vMealPlan() {
+  const today = todayStart(), td = ymd(today), mon = addDays(mondayOf(today), mealOff * 7), end = addDays(mon, 6);
   const cards = [...Array(7)].map((_, i) => {
-    const d = addDays(mon, i), k = ymd(d), m = mealOn(d), r = mealRecipe(m), nm = mealName(m);
-    return '<div class="wd meal' + (k === td ? ' today' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span></h3>' +
-      (nm ? '<button class="mealname" data-meal="' + k + '">' + esc(nm) + (r && tagList(r).length ? '<small>' + esc(tagList(r).join(' · ')) + '</small>' : '') + '</button>' + (r?.link ? '<a class="note" href="' + esc(r.link) + '" target="_blank" rel="noopener">Recipe ↗</a>' : '')
-        : '<button class="btn small ghost mealadd" data-meal="' + k + '">Plan dinner</button>') + '</div>';
+    const d = addDays(mon, i), k = ymd(d);
+    const shown = k < td ? SLOTS.filter(([s]) => mealName(mealAt(k, s))) : SLOTS; // past days only show what was planned
+    return '<div class="wd meal' + (k === td ? ' today' : '') + (k < td ? ' past' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span></h3><div class="mslots">' + (shown.length ? '' : '<p class="mnone">Nothing planned</p>') + shown.map(([s, l]) => {
+      const m = mealAt(k, s), r = mealRecipe(m), nm = mealName(m);
+      return '<div class="mslot' + (nm ? '' : ' mfree') + '"><span class="wlab">' + l + '</span>' + (nm
+        ? '<button class="mealname" data-meal="' + k + '|' + s + '">' + esc(nm) + (r && tagList(r).length ? '<small>' + esc(tagList(r).join(' · ')) + '</small>' : '') + '</button>' + (r?.link ? '<a class="mlink" href="' + esc(r.link) + '" target="_blank" rel="noopener" aria-label="Open the ' + esc(nm) + ' recipe">↗</a>' : '')
+        : '<button class="mealadd" data-meal="' + k + '|' + s + '" aria-label="Plan ' + l.toLowerCase() + ' for ' + esc(fmtD(k)) + '">+</button>') + '</div>';
+    }).join('') + '</div></div>';
   }).join('');
-  const ing = weekIngredients(mon);
+  const n = openGroc().length, miss = weekMissing(mon).length;
+  return '<div class="sechead mweek"><h3>' + MON[mon.getMonth()] + ' ' + mon.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-mwk="-1">← Prev</button><button class="btn small ghost" data-mwk="0">This week</button><button class="btn small ghost" data-mwk="1">Next →</button></div></div>' +
+    '<div class="week">' + cards + '</div>' +
+    '<a class="panel sec groc" href="#groceries"><div><h3>Groceries</h3><p class="note">' + (n ? n + (n === 1 ? ' thing' : ' things') + ' to buy' : 'Nothing to buy yet') + (miss ? ' · ' + miss + ' for ' + weekWord(mon) + '’s meals not on the list' : autoGroc() ? ' · planned recipes add their ingredients' : '') + '</p></div><span class="btn small ghost">Open list</span></a>';
+}
+// Which planned meals a grocery item is for, such as "Lasagne Tue, Chilli Fri".
+function grocFor(t) {
+  const seen = new Set();
+  return (t.meals || []).map((id) => S.events.find((e) => e.id === id)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date))
+    .map((m) => mealName(m) + ' ' + DOW[parse(m.date).getDay()].slice(0, 3)).filter((x) => !seen.has(x) && seen.add(x)).join(', ');
+}
+function grocRow(t) {
+  const f = grocFor(t);
+  return '<li class="it' + (t.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(t.id) + '"' + (t.done ? ' checked' : '') + ' aria-label="Got it"><span class="tx" data-edit="todos" data-id="' + esc(t.id) + '">' + esc(t.text) + (f ? '<span class="sn">For ' + esc(f) + '</span>' : '') + '</span><button class="x" data-del="todos" data-id="' + esc(t.id) + '" aria-label="Remove ' + esc(t.text) + '">×</button></li>';
+}
+function vGroceries() {
+  const mon = addDays(mondayOf(todayStart()), mealOff * 7), miss = weekMissing(mon);
+  const open = openGroc().sort((a, b) => (a.created || 0) - (b.created || 0)), got = S.todos.filter((t) => isGroc(t) && t.done);
+  return '<form class="add addgroc" id="addGroc"><input name="text" placeholder="Add something to buy…" required aria-label="Something to buy" autocomplete="off"><button class="btn">Add</button></form>' +
+    (miss.length ? '<div class="panel sec groc"><div><h3>' + miss.length + ' for ' + weekWord(mon) + '’s meals not on the list</h3><p class="note">' + esc(miss.slice(0, 6).map((x) => x.text).join(', ')) + (miss.length > 6 ? ' and ' + (miss.length - 6) + ' more' : '') + '</p></div><button class="btn small" data-groc="' + ymd(mon) + '">Add them</button></div>' : '') +
+    '<section class="panel sec"><div class="sechead"><h3>To buy <span class="meta">' + open.length + '</span></h3></div>' + (open.length ? '<ul class="items">' + open.map(grocRow).join('') + '</ul>' : '<p class="empty">Nothing to buy. Add things above, or plan meals from your recipes and their ingredients appear here.</p>') + '</section>' +
+    (got.length ? '<section class="panel sec tgroup"><div class="sechead"><h3>Ticked <span class="meta">' + got.length + '</span></h3><button class="btn small ghost" data-clear="groc">Clear ticked</button></div><ul class="items">' + got.map(grocRow).join('') + '</ul></section>' : '') +
+    '<div class="panel sec"><label class="switch"><input type="checkbox" data-autogroc="1"' + (autoGroc() ? ' checked' : '') + '> Add ingredients when a recipe is planned</label><p class="note">Ingredients a meal no longer needs come off again. Anything you type in yourself stays until you tick it or remove it.</p></div>';
+}
+function vRecipes() {
   const tags = [...new Set(recipes().flatMap(tagList))].sort();
   const rl = recipes().filter((r) => !recipeTag || tagList(r).includes(recipeTag));
-  return '<div class="sechead"><h2>Dinners, ' + MON[mon.getMonth()] + ' ' + mon.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-mwk="-1">← Prev</button><button class="btn small ghost" data-mwk="0">This week</button><button class="btn small ghost" data-mwk="1">Next →</button></div></div>' +
-    '<div class="week">' + cards + '</div>' +
-    '<div class="panel sec groc"><div><h3>Shopping for this week</h3><p class="note">' + (ing.length ? ing.length + ' ingredients from the planned recipes. Anything already on the Groceries list is skipped.' : 'Plan dinners from your recipes and their ingredients will collect here.') + '</p></div>' + (ing.length ? '<button class="btn" data-groc="' + ymd(mon) + '">Add to Groceries</button>' : '') + '</div>' +
-    '<div class="sechead" style="margin-top:24px"><h2>Recipes</h2><button class="btn" data-newrecipe="1">+ Recipe</button></div>' +
+  return '<div class="sechead"><h3>' + (recipes().length ? recipes().length + (recipes().length === 1 ? ' recipe' : ' recipes') : 'Recipes') + '</h3><button class="btn" data-newrecipe="1">+ Recipe</button></div>' +
     (tags.length ? '<div class="chips" style="margin:0 0 12px">' + ['', ...tags].map((t) => '<button class="chip" data-rtag="' + esc(t) + '" aria-pressed="' + (recipeTag === t) + '">' + esc(t || 'All') + '</button>').join('') + '</div>' : '') +
     (rl.length ? '<div class="lists">' + rl.map((r) => '<button class="panel recipe" data-edit="events" data-id="' + esc(r.id) + '"><h3>' + esc(r.title) + '</h3><p class="note">' + ingList(r).length + ' ingredients' + (tagList(r).length ? ' · ' + esc(tagList(r).join(', ')) : '') + '</p></button>').join('') + '</div>'
       : '<div class="panel"><p class="empty">No recipes yet. Add the family favourites with their ingredients, then plan them into the week.</p></div>');
@@ -926,7 +1018,7 @@ function homeHTML() {
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const clashes = H.findClashes(ctx), look = H.lookAhead(ctx);
-  const due = S.todos.filter((t) => !isPack(t) && !t.done && t.due && t.due <= td).sort(todoSort);
+  const due = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
   const f = briefFacts(me, clashes, due, sugs, look);
   const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V;
@@ -968,7 +1060,7 @@ function render() {
   for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
   $('moreBtn').setAttribute('aria-current', ['week', 'school', 'meals', 'vault', 'family'].includes(S.view) ? 'page' : 'false');
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
   $('view').innerHTML = VIEWS[S.view]();
@@ -977,17 +1069,18 @@ function render() {
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
-  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? 'Vault date' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? 'Vault date' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (o.type === 'vault') h += vaultForm(o, picks);
   else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'recipe') h += '<label for="f_t">Name</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_i">Ingredients (one per line)</label><textarea id="f_i" name="ingredients" rows="7">' + esc(o.ingredients) + '</textarea><label for="f_k">Link (optional)</label><input id="f_k" name="link" type="url" value="' + esc(o.link) + '" placeholder="https://"><label for="f_g">Tags (optional, comma separated)</label><input id="f_g" name="tags" value="' + esc(o.tags) + '" placeholder="Quick, Vegetarian"><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
-  else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="Takeaway, leftovers, eating out…"><p class="note">Leave both empty to clear this day.</p>';
+  else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="' + esc(SLOT_PH[slotOf(o)]) + '"><p class="note">Leave both empty to clear it.' + (autoGroc() ? ' A recipe’s ingredients go on the Groceries list.' : '') + '</p>';
   else if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
     '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + REPEATS.map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   const tripSel = c === 'todos' && !isPack(o) ? (() => { const ts = trips().filter((t) => tripEnd(t) >= ymd(new Date()) || t.id === o.trip); return ts.length ? '<label for="f_trip">Trip</label><select id="f_trip" name="trip"><option value="">Not part of a trip</option>' + ts.map((t) => '<option value="' + esc(t.id) + '"' + (o.trip === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : ''; })() : '';
-  if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + (isPack(o) ? '' : '<label for="f_s">Remind me at (optional)</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '">') + picks;
-  if (c === 'todos') h += tripSel;
+  if (c === 'todos' && isGroc(o)) h += '<label for="f_t">Item</label><input id="f_t" name="text" value="' + esc(o.text) + '" required>' + (grocFor(o) ? '<p class="note">For ' + esc(grocFor(o)) + '</p>' : '');
+  else if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + (isPack(o) ? '' : '<label for="f_s">Remind me at (optional)</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '">') + picks;
+  if (c === 'todos' && !isGroc(o)) h += tripSel;
   h += '<div class="acts">' + (isNew || opts.noDelete ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
   df.innerHTML = h; try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } setTimeout(() => $('f_t')?.focus(), 30);
 }
@@ -996,6 +1089,7 @@ df.addEventListener('submit', (e) => {
   for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
   o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
   if (cur.c === 'todos' && !o.due) o.time = '';
+  if (cur.c === 'todos' && isGroc(cur.obj) && normI(o.text) !== normI(cur.obj.text)) delete o.auto; // renamed by hand: the app won't take it off
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
   if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
   if (o.type === 'vault') { o.every = +o.every || 0; o.lead = +o.lead || 0; o.noYear = V.isCelebration(o) && fd.has('noYear'); }
@@ -1126,7 +1220,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.del) { del(t.dataset.del, t.dataset.id); return; }
   if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
   if (t.dataset.newrecipe) { openDlg('events', { id: uid(), type: 'recipe', title: '', ingredients: '', link: '', tags: '', notes: '' }, true); return; }
-  if (t.dataset.meal) { const k = t.dataset.meal, ex = mealOn(parse(k)); openDlg('events', ex || { id: 'meal-' + k, type: 'meal', date: k, recipe: '', title: '' }, !ex); return; }
+  if (t.dataset.meal) { const [k, sl = 'dinner'] = t.dataset.meal.split('|'), ex = mealAt(k, sl); openDlg('events', ex || { id: mealId(k, sl), type: 'meal', date: k, slot: sl, recipe: '', title: '' }, !ex); return; }
   if (t.dataset.mwk) { const v = +t.dataset.mwk; mealOff = v === 0 ? 0 : mealOff + v; render(); return; }
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
@@ -1140,7 +1234,8 @@ document.addEventListener('click', (e) => {
   if (t.dataset.tjob) { const tr = tripById(t.dataset.tjob); if (!tr) return; let due = ymd(addDays(parse(tr.date), -(+t.dataset.days || 0))); if (due < ymd(new Date())) due = ymd(new Date()); put('todos', { id: uid(), trip: tr.id, text: t.dataset.text, list: 'Trip', who: [], due, done: false, created: Date.now() }); return; }
   if (t.dataset.newtrip) { const td = ymd(new Date()); openDlg('events', { id: uid(), type: 'trip', title: '', date: td, until: td, who: [], bookings: '', notes: '', repeat: 'daily' }, true); return; }
   if (t.dataset.delbreak) { const all = termsRec()?.breaks || []; const gone = all.find((b) => b.start + '|' + (b.name || '') === t.dataset.delbreak); if (!gone) return; saveBreaks(all.filter((b) => b !== gone)); toast('Removed “' + (gone.name || 'holiday') + '”', () => saveBreaks([...(termsRec()?.breaks || []), gone])); return; }
-  if (t.dataset.clear) { const gone = S.todos.filter((x) => !isPack(x) && x.done && forWho(x) && (!S.todoCat || todoCatOf(x) === S.todoCat)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
+  if (t.dataset.clear === 'groc') { const gone = S.todos.filter((x) => isGroc(x) && x.done); gone.forEach((x) => del('todos', x.id, true)); toast('Cleared ' + gone.length + ' ticked', () => gone.forEach((x) => put('todos', x))); return; }
+  if (t.dataset.clear) { const gone = S.todos.filter((x) => !isPack(x) && !isGroc(x) && x.done && forWho(x) && (!S.todoCat || todoCatOf(x) === S.todoCat)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li[data-edit],li[data-gev]')) e.target.click(); });
 document.addEventListener('change', (e) => {
@@ -1148,6 +1243,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
+  if (t.dataset.autogroc) { put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', autoGroc: t.checked }); toast(t.checked ? 'Planned recipes will add their ingredients' : 'Groceries will only change when you add things'); return; }
   if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
 });
 async function authSubmit(f, fd) {
@@ -1180,6 +1276,12 @@ document.addEventListener('submit', (e) => {
   if (['authForm', 'resetForm', 'pwForm'].includes(f.id)) { authSubmit(f, fd); return; }
   if (['joinForm', 'createForm'].includes(f.id)) { setupSubmit(f, fd); return; }
   if (f.id === 'addTodo') { const w = fd.get('who'); const ls = String(fd.get('list') || 'Home'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), ...(ls.startsWith('trip:') ? { trip: ls.slice(5), list: 'Trip' } : { list: ls }), who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', time: fd.get('due') ? String(fd.get('time') || '') : '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
+  if (f.id === 'addGroc') {
+    const text = String(fd.get('text') || '').trim(); if (!text) return;
+    if (openGroc().some((x) => normI(x.text) === normI(text))) toast('“' + text + '” is already on the list');
+    else put('todos', { id: uid(), text, list: GROC, who: [], due: '', done: false, created: Date.now() });
+    document.activeElement.blur(); render(); $('view').querySelector('#addGroc [name=text]')?.focus(); return;
+  }
   if (f.classList.contains('addtt')) {
     const tid = f.dataset.trip, w = String(fd.get('who') || ''), text = String(fd.get('text') || '').trim(), due = String(fd.get('due') || '');
     put('todos', { id: uid(), trip: tid, text, list: 'Trip', who: w ? [w] : [], due, time: due ? String(fd.get('time') || '') : '', done: false, created: Date.now() });
@@ -1193,6 +1295,7 @@ document.addEventListener('submit', (e) => {
 });
 function route() {
   let h = location.hash.slice(1); if (h === 'reminders') h = 'todos';
+  if (h === 'groceries' || h === 'recipes') { S.mealTab = h; h = 'meals'; } else if (h === 'meals') S.mealTab = 'plan';
   if (h === 'add' || h === 'add-shared') { QA.open(h === 'add-shared'); history.replaceState(null, '', location.pathname + location.search + '#' + (S.view || 'home')); h = S.view; }
   S.view = VIEWS[h] ? h : 'home';
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // a focused box on the old tab mustn't hold up the new one
@@ -1205,7 +1308,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListene
 /* ---------- Add anything (AI quick-add, see quickadd.js) ---------- */
 const QA = setupQuickAdd({
   S, esc, uid, ymd, parse, fmtD, fmtT, LISTS, put, del, toast, openDlg,
-  mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks,
+  mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks, isGroc, mealId, SLOT_LABEL,
   ready: () => S.mode === 'db',
   getToken: async () => { const { data } = await store.sb.auth.getSession(); return data.session?.access_token || ''; },
 });

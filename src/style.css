@@ -242,9 +242,35 @@ textarea{font:15px/1.45 Inter,system-ui,sans-serif;padding:10px 12px;border-radi
 .mealname{display:block;width:100%;text-align:left;border:0;background:none;padding:0;color:var(--ink);font:600 15px/1.3 Inter,sans-serif;cursor:pointer}
 .mealname small{display:block;font-weight:400;font-size:12px;color:var(--mute);margin-top:4px}
 .mealname:hover{color:var(--acc)}
-.mealadd{align-self:flex-start;color:var(--mute)}
-.wd.meal a.note{text-decoration:none;margin-top:auto}
+.mtabs a.chip{text-decoration:none}
+.cnt{display:inline-block;min-width:18px;text-align:center;font-size:11px;font-weight:600;line-height:18px;border-radius:999px;padding:0 5px;background:var(--line2);color:var(--ink)}
+.chip[aria-pressed=true] .cnt{background:var(--bg);color:var(--ink)}
+.mweek h3{margin:0}
+.wd.meal.past{opacity:.62}
+.mslots{display:flex;flex-direction:column;gap:10px}
+.mslot.mfree{min-height:24px}
+.mnone{font-size:13px;color:var(--faint);margin:0}
+.mslot{display:flex;flex-direction:column;gap:2px;position:relative}
+.mslot .wlab{margin:0}
+.mslot.mfree{flex-direction:row;align-items:center;justify-content:space-between}
+.mealadd{border:0;background:none;color:var(--faint);font:500 18px/1 Inter,sans-serif;width:28px;height:24px;min-height:0;padding:0;border-radius:6px;cursor:pointer;flex:none}
+.mealadd:hover,.mealadd:focus-visible{background:var(--sunk);color:var(--ink)}
+.mlink{font-size:12px;color:var(--mute);text-decoration:none;align-self:flex-start}
+.mlink:hover{color:var(--acc)}
+@media(max-width:900px){
+  .wd.meal{min-height:0}
+  .mslots{gap:2px}
+  .mslot,.mslot.mfree{display:grid;grid-template-columns:86px minmax(0,1fr) auto;align-items:center;column-gap:10px;min-height:32px}
+  .mslot .mealname{font-size:15px}
+  .mslot .mealname small{display:inline;margin:0 0 0 8px}
+  .mslot.mfree .mealadd{grid-column:3}
+}
 .groc{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:16px}
+a.groc{text-decoration:none;color:var(--ink)}
+.groc h3{margin:0 0 2px}.groc .note{margin:0}
+#addGroc{grid-template-columns:minmax(0,1fr) auto}
+@media(max-width:760px){#addGroc{grid-template-columns:minmax(0,1fr) auto}#addGroc>:first-child{grid-column:auto}}
+.wsl{display:block;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
 .recipe{display:block;text-align:left;cursor:pointer;color:var(--ink);font:inherit;transition:border-color .15s}
 .recipe:hover{border-color:var(--faint)}
 .dinner{display:flex;flex-direction:column;gap:2px}

@@ -159,7 +159,7 @@ export function lookAhead(ctx) {
   // Dinners, once the family plans meals in the app.
   if (ctx.usesMeals) {
     const free = [...Array(7)].map((_, i) => addDays(d0, i + 1)).filter((d) => !ctx.mealName(ctx.mealOn(d)) && !ctx.tripOn(ymd(d)));
-    if (free.length >= 3) out.push({ key: 'home:meals:' + ymd(free[0]), when: 'Next 7 days', sort: ymd(free[0]), title: free.length + ' dinners not planned yet', sub: 'Plan them and add the shopping to Groceries in one go.', href: '#meals' });
+    if (free.length >= 3) out.push({ key: 'home:meals:' + ymd(free[0]), when: 'Next 7 days', sort: ymd(free[0]), title: free.length + ' dinners not planned yet', sub: 'Plan them from your recipes and the shopping goes on the Groceries list.', href: '#meals' });
   }
   // Vault dates that aren't due for action yet, and whether they land during a trip.
   for (const { v, st } of ctx.vaultAhead()) {

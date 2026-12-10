@@ -6,8 +6,8 @@
 import { htmlToText } from './tripscan.js';
 import * as V from './vault.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school', vault: 'Vault' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'vault' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Meal', school_holiday: 'No school', vault: 'Vault' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'groceries', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'vault' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -72,7 +72,7 @@ export function setupQuickAdd(app) {
   /* context the server gets, so Claude can match people, trips, lists and recipes */
   function context() {
     const td = new Date(), cutoff = ymd(new Date(td.getFullYear(), td.getMonth(), td.getDate() - 7));
-    const lists = [...new Set([...app.LISTS, ...S.todos.filter((t) => !t.trip).map((t) => t.list || 'Home')])];
+    const lists = [...new Set([...app.LISTS, ...S.todos.filter((t) => !t.trip && !app.isGroc(t)).map((t) => t.list || 'Home')])];
     return {
       today: ymd(td), weekday: td.toLocaleDateString('en-GB', { weekday: 'long' }),
       members: S.members.map((m) => ({ id: m.id, name: m.name, role: m.role || '' })),
@@ -82,10 +82,11 @@ export function setupQuickAdd(app) {
   }
 
   /* turning a suggestion into the app's own item */
+  const slotOf = (it) => (app.SLOT_LABEL[it.meal_slot] ? it.meal_slot : 'dinner');
   const names = (ids) => (ids || []).map(app.mem).filter(Boolean).map((m) => m.name).join(', ');
   function build(it) {
     const who = it.who || [];
-    const listNames = new Set([...app.LISTS, ...S.todos.filter((t) => !t.trip).map((t) => t.list || 'Home')]);
+    const listNames = new Set([...app.LISTS, ...S.todos.filter((t) => !t.trip && !app.isGroc(t)).map((t) => t.list || 'Home')]);
     const trip = app.tripById(it.trip_id);
     switch (it.kind) {
       case 'event': {
@@ -105,7 +106,7 @@ export function setupQuickAdd(app) {
         return { c: 'events', obj: { ...trip, bookings: (trip.bookings ? trip.bookings.replace(/\s+$/, '') + '\n' : '') + line }, was: trip };
       }
       case 'recipe': return { c: 'events', obj: { id: uid(), type: 'recipe', title: it.title, ingredients: (it.ingredients || []).join('\n'), link: it.link, tags: '', notes: it.notes } };
-      case 'meal': { const id = 'meal-' + it.date, was = S.events.find((e) => e.id === id); return { c: 'events', obj: { id, type: 'meal', date: it.date, recipe: it.recipe_id, title: it.recipe_id ? '' : it.title }, was }; }
+      case 'meal': { const slot = slotOf(it), id = app.mealId(it.date, slot), was = S.events.find((e) => e.id === id); return { c: 'events', obj: { id, type: 'meal', date: it.date, slot, recipe: it.recipe_id, title: it.recipe_id ? '' : it.title }, was }; }
       case 'vault': {
         const c = V.VCAT[it.vault_type] || V.VCAT.other, noYear = /^1900-/.test(it.date);
         const date = noYear ? ymd(new Date()).slice(0, 4) + it.date.slice(4) : it.date;
@@ -126,7 +127,7 @@ export function setupQuickAdd(app) {
     if (it.kind === 'booking' && trip) bits.push('Adds to the ' + trip.title + ' trip');
     if (it.kind === 'vault') { const c = V.VCAT[it.vault_type] || V.VCAT.other; bits.push(c.label, it.date ? (/^1900-/.test(it.date) ? fmtD(ymd(new Date()).slice(0, 4) + it.date.slice(4)).replace(/^\w+ /, '') : fmtD(it.date)) : ''); }
     if (it.kind === 'recipe') bits.push((it.ingredients || []).length + ' ingredients');
-    if (it.kind === 'meal') { bits.push(fmtD(it.date)); const was = S.events.find((e) => e.id === 'meal-' + it.date); if (was && app.mealName(was)) bits.push('replaces ' + app.mealName(was)); }
+    if (it.kind === 'meal') { bits.push(app.SLOT_LABEL[slotOf(it)] + ', ' + fmtD(it.date)); const was = S.events.find((e) => e.id === app.mealId(it.date, slotOf(it))); if (was && app.mealName(was)) bits.push('replaces ' + app.mealName(was)); }
     if (it.kind !== 'school_holiday' && it.kind !== 'recipe' && it.kind !== 'booking') bits.push(names(it.who) || 'everyone');
     if (it.notes && it.kind !== 'trip' && it.kind !== 'booking') bits.push(it.notes);
     return bits.filter(Boolean).join(' · ');
