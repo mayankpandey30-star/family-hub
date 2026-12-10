@@ -448,9 +448,10 @@ const finderRec = () => S.events.find((e) => e.id === FINDER_ID);
 S.tf = { list: null, at: 0, busy: false, err: '', ai: null };
 try { S.tf.ai = JSON.parse(localStorage.getItem('fh-tripai') || 'null'); } catch (e) {}
 if (!store.sb) S.tf.ai = false; // Claude reading needs the app's own server (signed-in mode)
-let tfCache = {}; try { tfCache = JSON.parse(localStorage.getItem('fh-tripmail') || '{}') || {}; } catch (e) {}
-const tfSave = () => { try { localStorage.setItem('fh-tripmail', JSON.stringify(tfCache)); localStorage.setItem('fh-tripai', JSON.stringify(S.tf.ai)); } catch (e) {} };
+let tfCache = {}; try { tfCache = JSON.parse(localStorage.getItem('fh-tripmail2') || '{}') || {}; } catch (e) {}
+const tfSave = () => { try { localStorage.setItem('fh-tripmail2', JSON.stringify(tfCache)); localStorage.setItem('fh-tripai', JSON.stringify(S.tf.ai)); } catch (e) {} };
 let tfBookings = [];
+const norm1 = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]+/g, '');
 function tfRebuild() {
   const td = ymd(new Date());
   S.tf.list = TS.suggestions(TS.groupTrips(tfBookings, td), trips(), finderRec()?.dismissed || []);
@@ -492,7 +493,11 @@ async function scanTrips(force) {
     }
     tfCache = fresh; tfSave();
     const today = new Date(), from = addDays(today, -14), to = addDays(today, 400);
-    const cal = (await Promise.all(selectedCals().map(async (c) => { try { return TS.bookingsFromCalendar(await G.listEventsWide(c, from, to), c.summary); } catch (e) { if (G.isExpired(e)) throw e; return []; } }))).flat();
+    const cal = (await Promise.all(selectedCals().map(async (c) => { try { return TS.bookingsFromCalendar(await G.listEventsWide(c, from, to), c.summary, c.id); } catch (e) { if (G.isExpired(e)) throw e; return []; } }))).flat();
+    // Who is travelling: names on the booking that match the family's first names, or the person a calendar belongs to.
+    const byName = (n) => { const f = norm1(n); return S.members.find((m) => f && norm1(m.name) === f.split(' ')[0]); };
+    for (const b of cal) { const w = S.calMap[b.calId]; b.who = w && w !== 'all' ? [w] : []; }
+    for (const x of Object.values(fresh)) for (const b of x.b || []) b.who = [...new Set((b.travellers || []).map(byName).filter(Boolean).map((m) => m.id))];
     const gone = new Set(Object.values(fresh).flatMap((x) => x.c || []));
     tfBookings = Object.values(fresh).flatMap((x) => x.b || []).concat(cal).filter((b) => !gone.has(b.key));
     tfRebuild(); S.tf.at = Date.now();
@@ -520,7 +525,9 @@ function tfHTML() {
   const range = (a, b) => esc(fmtD(a)) + (b && b !== a ? ' to ' + esc(fmtD(b)) : '');
   const card = (s, i) => {
     const lines = s.add.map((b) => '<li>' + src(b) + ' ' + esc(b.line || b.name || s.title) + '</li>').join('');
-    if (s.kind === 'new') return '<div class="sugg"><div class="sgtext"><b>' + esc(s.title) + '</b><span class="sn">' + range(s.date, s.until) + '</span><ul class="sglines">' + lines + '</ul></div><div class="ma"><button class="btn small" data-tfadd="' + i + '">Add trip</button><button class="btn small ghost" data-tfno="' + i + '">Dismiss</button></div></div>';
+    const goers = (s.who || []).length ? s.who.map(mem).filter(Boolean).map((m) => m.name).join(', ') : (s.travellers || []).join(', ');
+    const going = goers ? ' · ' + esc(goers) : '';
+    if (s.kind === 'new') return '<div class="sugg"><div class="sgtext"><b>' + esc(s.title) + '</b><span class="sn">' + range(s.date, s.until) + going + '</span><ul class="sglines">' + lines + '</ul></div><div class="ma"><button class="btn small" data-tfadd="' + i + '">Add trip</button><button class="btn small ghost" data-tfno="' + i + '">Dismiss</button></div></div>';
     const t = s.trip, moved = s.date !== t.date || s.until !== (t.until || t.date);
     return '<div class="sugg"><div class="sgtext"><b>Update ' + esc(t.title) + '</b><span class="sn">' + (moved ? 'Dates become ' + range(s.date, s.until) : range(t.date, t.until)) + '</span>' + (s.add.some((b) => b.line) ? '<ul class="sglines">' + lines + '</ul>' : '') + '</div><div class="ma"><button class="btn small" data-tfadd="' + i + '">Update trip</button><button class="btn small ghost" data-tfno="' + i + '">Dismiss</button></div></div>';
   };
