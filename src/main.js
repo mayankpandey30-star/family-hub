@@ -1,6 +1,7 @@
 import * as store from './store.js';
 import * as G from './google.js';
 import * as TS from './tripscan.js';
+import { setupQuickAdd } from './quickadd.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
@@ -62,6 +63,7 @@ async function openHousehold(hh) {
   if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x }));
   Object.assign(S, await store.loadItems(hh.id));
   S.mode = 'db'; banner(''); render();
+  QA.onReady();
   startGoogle();
   stopWatching();
   unwatchHH = store.watchHousehold(hh.id, scheduleReload);
@@ -481,6 +483,7 @@ async function aiRead(emails) {
   const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return null;
   const r = await fetch('/api/trips/read', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ emails }) });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 429) return null; // this month's AI reads are used up: carry on without Claude, try again later
   if (!r.ok) throw new Error(j.error || 'Couldn’t read booking emails (' + r.status + ').');
   return j;
 }
@@ -705,6 +708,7 @@ function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
   document.body.classList.toggle('boardmode', !out && S.view === 'board');
+  $('qaOpen').hidden = S.mode !== 'db';
   if (S.mode === 'loading') return;
   if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
   renderChips();
@@ -717,8 +721,8 @@ function render() {
 
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
-function openDlg(c, obj, isNew) {
-  cur = { c, obj, isNew }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'chore' ? 'chore' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+function openDlg(c, obj, isNew, opts = {}) {
+  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'chore' ? 'chore' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'recipe') h += '<label for="f_t">Name</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_i">Ingredients (one per line)</label><textarea id="f_i" name="ingredients" rows="7">' + esc(o.ingredients) + '</textarea><label for="f_k">Link (optional)</label><input id="f_k" name="link" type="url" value="' + esc(o.link) + '" placeholder="https://"><label for="f_g">Tags (optional, comma separated)</label><input id="f_g" name="tags" value="' + esc(o.tags) + '" placeholder="Quick, Vegetarian"><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
@@ -731,7 +735,7 @@ function openDlg(c, obj, isNew) {
   if (c === 'todos') h += tripSel;
   if (c === 'reminders') h += '<label for="f_t">Reminder</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '"></div><div><label for="f_s">Time</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div></div>' + picks;
   if (c === 'reminders') h += tripSel;
-  h += '<div class="acts">' + (isNew ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
+  h += '<div class="acts">' + (isNew || opts.noDelete ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
   df.innerHTML = h; try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } setTimeout(() => $('f_t')?.focus(), 30);
 }
 df.addEventListener('submit', (e) => {
@@ -743,7 +747,7 @@ df.addEventListener('submit', (e) => {
   if (o.type === 'meal' && o.recipe) o.title = '';
   if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   if (o.type === 'chore') { o.rotate = fd.has('rotate'); o.day = +o.day; o.done = o.done || {}; if (o.rot == null) o.rot = chores().filter((x) => x.rotate && x.id !== o.id).length; }
-  put(cur.c, o); dlg.close(); cur = null;
+  const after = cur.after; put(cur.c, o); dlg.close(); cur = null; if (after) after(o);
 });
 df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; if (obj.type === 'trip') { S.todos.filter((x) => x.trip === obj.id).forEach((x) => del('todos', x.id)); S.reminders.filter((x) => x.trip === obj.id).forEach((x) => del('reminders', x.id)); } del(c, obj.id); } });
 
@@ -836,7 +840,9 @@ document.addEventListener('submit', (e) => {
   if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }
 });
 function route() {
-  const h = location.hash.slice(1); S.view = VIEWS[h] ? h : 'today';
+  let h = location.hash.slice(1);
+  if (h === 'add' || h === 'add-shared') { QA.open(h === 'add-shared'); history.replaceState(null, '', location.pathname + location.search + '#' + (S.view || 'today')); h = S.view; }
+  S.view = VIEWS[h] ? h : 'today';
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // a focused box on the old tab mustn't hold up the new one
   if (S.view !== 'board' && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   render(); applyWake(); boardActive(); window.scrollTo(0, 0);
@@ -844,4 +850,13 @@ function route() {
 window.addEventListener('hashchange', route);
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+/* ---------- Add anything (AI quick-add, see quickadd.js) ---------- */
+const QA = setupQuickAdd({
+  S, esc, uid, ymd, parse, fmtD, fmtT, LISTS, put, del, toast, openDlg,
+  mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks,
+  ready: () => S.mode === 'db',
+  getToken: async () => { const { data } = await store.sb.auth.getSession(); return data.session?.access_token || ''; },
+});
+$('qaOpen').addEventListener('click', () => QA.open(false));
+
 tick(); route(); initStore(); refreshGoogle(); applyWake();

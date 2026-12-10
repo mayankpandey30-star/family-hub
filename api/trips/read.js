@@ -1,11 +1,13 @@
 // Reads booking emails with Claude when they don't carry machine-readable booking data.
 // Only switched on when ANTHROPIC_API_KEY is set in Vercel; without it, it answers {enabled:false}
-// and nothing leaves the app. Only signed-in family members can use it.
+// and nothing leaves the app. Only signed-in family members can use it, and each batch of emails
+// counts as one read toward the family's monthly cap (api/ai/_usage.js).
 //
 // Vercel setting (Settings > Environment Variables, mark it Sensitive):
 //   ANTHROPIC_API_KEY   from console.anthropic.com > API keys
 import Anthropic from '@anthropic-ai/sdk';
 import { getUser, HttpError } from '../google/_lib.js';
+import { familyOf, takeAiRead } from '../ai/_usage.js';
 
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 const MAX_EMAILS = 10, MAX_CHARS = 8000;
@@ -48,13 +50,14 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') { res.status(405).json({ error: 'Use POST.' }); return; }
   try {
-    await getUser(req);
+    const user = await getUser(req);
     if (!KEY) { res.status(200).json({ enabled: false }); return; }
     const emails = (Array.isArray(req.body?.emails) ? req.body.emails : []).slice(0, MAX_EMAILS).map((e) => ({
       id: String(e.id || '').slice(0, 200), subject: String(e.subject || '').slice(0, 300), from: String(e.from || '').slice(0, 200),
       date: String(e.date || '').slice(0, 10), text: String(e.text || '').slice(0, MAX_CHARS),
     })).filter((e) => e.id);
     if (!emails.length) { res.status(200).json({ enabled: true, bookings: [] }); return; }
+    await takeAiRead(await familyOf(user)); // each batch counts toward the family's monthly AI reads
 
     const client = new Anthropic({ apiKey: KEY });
     const body = emails.map((e) => '<email id="' + e.id.replace(/"/g, '') + '" date="' + e.date + '">\nFrom: ' + e.from + '\nSubject: ' + e.subject + '\n\n' + e.text + '\n</email>').join('\n\n');
