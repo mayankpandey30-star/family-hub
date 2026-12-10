@@ -485,3 +485,141 @@ body.homeview .top{display:none}
 }
 body.signed-out .tabbar,body.signed-out .fab,body.boardmode .tabbar,body.boardmode .fab,body.boardmode .moresheet{display:none!important}
 .townForm>:first-child{grid-column:auto!important}.townForm{margin-bottom:0}
+
+/* ---------- Bold ink (REV-50): a dark hero up top, crisp cards, vivid colour where it means something ----------
+   Plain CSS that a store app's web view also supports. Motion is off for anyone whose phone asks for less. */
+:root{
+  --bg:light-dark(#eef0f4,#0b0d12);
+  --card:light-dark(#ffffff,#161922);
+  --sunk:light-dark(#f2f3f7,#1d212b);
+  --line:light-dark(#e7e9ee,#252a35);
+  --line2:light-dark(#d8dbe3,#323846);
+  --acc:light-dark(#4c5bf0,#8d98ff);
+  --accsoft:light-dark(#eceefe,#1f2442);
+  --ok:light-dark(#4c5bf0,#8d98ff);
+  --hero:#0f1222;
+  --hot:linear-gradient(135deg,#ff7a59,#ff4f8b);
+  --r:18px;
+  --shadow:light-dark(0 1px 2px rgba(15,18,30,.05),0 1px 2px rgba(0,0,0,.4)),light-dark(0 12px 28px -18px rgba(15,18,30,.28),0 14px 30px -18px rgba(0,0,0,.7));
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+.panel,.sched{border-color:transparent}
+.sec{margin-bottom:14px}
+.sechead h2{font-size:19px;letter-spacing:-.02em}
+.btn{border-radius:999px;transition:opacity .15s,background .15s,transform .12s var(--ease)}
+.btn:not(.ghost):not(.danger){background:light-dark(var(--hero),#eceef2);border-color:light-dark(var(--hero),#eceef2);color:light-dark(#fff,#0f1222)}
+.btn:active,.chip:active,.htiles a:active,.ev:active{transform:scale(.97)}
+
+/* the hero: deep ink with two soft glows; header on other tabs uses the same ink */
+.hhero{position:relative;color:#fff;padding:clamp(20px,2.4vw,32px) 0 52px;margin-bottom:-36px}
+.hhero::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:50%;width:100vw;transform:translateX(-50%);border-radius:0 0 28px 28px;
+  background:radial-gradient(110% 90% at 100% 0%,#3a3fb8 0%,transparent 60%),radial-gradient(90% 90% at 0% 40%,#0f6f78 0%,transparent 58%),var(--hero)}
+.home{position:relative;z-index:0}
+body.homeview main.band{padding-top:0}
+.hhead{margin:0 0 18px}
+.hhead .day{color:rgba(255,255,255,.62)}
+.hhello{font-size:clamp(28px,3.6vw,38px);letter-spacing:-.03em;color:#fff}
+.hhero .btn.qahome{background:#fff;border-color:#fff;color:var(--hero)}
+.hbrief{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#fff;box-shadow:none;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.hbrief .wlab{color:#a9b4ff}
+.hbrief .note{color:rgba(255,255,255,.58)}
+.hbtext{font-size:19px;line-height:1.45;letter-spacing:-.015em;max-width:60ch}
+.hme{border-top-color:rgba(255,255,255,.16)}
+.hme .chip{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.18);color:#fff}
+.home .grid2{position:relative}
+
+header.top{background:var(--hero);color:#fff;padding-bottom:18px}
+header.top .day{color:rgba(255,255,255,.62)}
+header.top .clock{color:#fff}
+header.top .chip{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#fff}
+header.top .chip[aria-pressed=true]{background:#fff;border-color:#fff;color:var(--hero)}
+header.top .qabtn{background:#fff;border-color:#fff;color:var(--hero)}
+nav.toptabs{background:color-mix(in srgb,var(--hero) 94%,transparent);border-bottom-color:rgba(255,255,255,.08)}
+nav.toptabs a{color:rgba(255,255,255,.55)}
+nav.toptabs a:hover,nav.toptabs a[aria-current=page]{color:#fff}
+nav.toptabs a[aria-current=page]{border-color:#8d98ff}
+
+/* weather: a sky-coloured card */
+.hwx{--s1:#5b8cff;--s2:#7b61ff;background:linear-gradient(150deg,var(--s1),var(--s2));color:#fff}
+.hwx.wx-sun{--s1:#ffb547;--s2:#ff6f61}.hwx.wx-rain{--s1:#4d7cf3;--s2:#5a4fd6}.hwx.wx-snow{--s1:#8ec5ff;--s2:#7b8cff}.hwx.wx-cloud{--s1:#6c8bd8;--s2:#7a63e6}
+.hwx .note,.hwx .wlab{color:rgba(255,255,255,.78)}
+.hwx .hwxi{color:#fff}
+.hwx .hwear{border-top-color:rgba(255,255,255,.25)}
+.hwx .dot{box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}
+.hwx a.btn.ghost{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3);color:#fff}
+.hwxnow{font-size:40px;font-weight:300;letter-spacing:-.03em}
+
+/* diary rows: a strong colour edge, and the current event lit up */
+.ev{padding:16px 18px 16px 24px}
+.ev::before{width:5px;top:0;bottom:0;border-radius:0}
+.ev .t{font-size:15.5px}
+.ev.now{background:linear-gradient(90deg,color-mix(in srgb,var(--c,var(--acc)) 16%,var(--card)),var(--card) 75%)}
+.ev.now .t{color:var(--ink)}
+.ev.now .what::after{content:"Now";margin-left:8px;vertical-align:2px;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#fff;background:var(--c,var(--acc));border-radius:999px;padding:2px 8px}
+.ev.past{opacity:.45}
+.htoday .sched{box-shadow:none;border:1px solid var(--line)}
+
+/* Today tiles */
+.htiles a{background:light-dark(var(--hero),#232838);color:#fff;border-radius:14px;padding:10px 12px;transition:transform .12s var(--ease)}
+.htiles .meta{color:rgba(255,255,255,.62);display:inline-flex;align-items:center;gap:6px}
+.htiles .tdin svg{color:#ffb547}.htiles .tdue svg{color:#8d98ff}
+
+/* week bars and progress */
+.hbars span{background:light-dark(#dfe2ea,#2a2f3c)}
+.hbars span.peak{background:var(--hot)}
+.hbar span{background:linear-gradient(90deg,#4c5bf0,#9b5cff)}
+.hclash{border:0;box-shadow:inset 4px 0 0 var(--warn),var(--shadow)}
+
+/* trips: every destination gets its own sunset */
+.htrip,.trip{--h:12;--h2:335}
+.htrip,.trip .trhead{background:linear-gradient(150deg,hsl(var(--h) 88% 60%),hsl(var(--h2) 78% 54%));color:#fff}
+.htrip .note,.htrip .meta,.trip .trhead .note,.trip .count span{color:rgba(255,255,255,.82)}
+.htrip .hbar{background:rgba(255,255,255,.3)}.htrip .hbar span{background:#fff}
+.htrip .hnext{background:rgba(255,255,255,.16)}
+.htrip .hnext a{color:#fff}
+.htrip .btn.ghost{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.35);color:#fff}
+.trip{padding-top:0;overflow:hidden}
+.trip .trhead{margin:0 -22px;padding:22px 22px 20px}
+.trip .trhead h3,.htrip h2{font-size:26px;letter-spacing:-.03em}
+.count b{font-weight:600;font-size:48px;letter-spacing:-.04em}
+.trip .autonote,.trip>.note{margin-top:14px}
+
+/* tick-offs: rounded, ink-blue, with a small pop */
+.it input[type=checkbox]{border-radius:8px;width:24px;height:24px;border-width:2px;transition:background .2s,border-color .2s,transform .2s var(--ease)}
+.it input[type=checkbox]:checked,.cb input:checked{background:var(--ok);border-color:var(--ok)}
+.it input[type=checkbox]:checked::after,.cb input:checked::after{border-color:#fff}
+.pop input[type=checkbox]{animation:tickpop .45s var(--ease)}
+.pop .tx,.pop span{animation:tickfade .5s ease}
+@keyframes tickpop{0%{transform:scale(.6)}55%{transform:scale(1.22);box-shadow:0 0 0 6px color-mix(in srgb,var(--ok) 28%,transparent)}100%{transform:scale(1);box-shadow:0 0 0 10px transparent}}
+@keyframes tickfade{from{color:var(--ink)}}
+
+/* empty states */
+.panel>.empty,.sec>.empty{text-align:center;padding:14px 0;color:var(--faint)}
+
+/* motion: tab switches fade up, dialogs rise, toasts slide */
+#view.enter>*{animation:viewin .35s var(--ease) both}
+@keyframes viewin{from{opacity:0;transform:translateY(8px)}}
+dialog[open]{animation:dlgin .25s var(--ease)}
+@keyframes dlgin{from{opacity:0;transform:translateY(12px) scale(.98)}}
+.toast:not([hidden]){animation:toastin .3s var(--ease)}
+@keyframes toastin{from{opacity:0;transform:translate(-50%,10px)}}
+
+@media(max-width:760px){
+  /* compact ink header on the other tabs: no big clock */
+  header.top .clock{display:none}
+  .date{font-size:24px}
+  .chips{margin-top:12px}
+  .hhero{padding-top:22px}
+  .tabbar{background:var(--hero);border-top:0}
+  .tabbar a,.tabbar button{color:rgba(255,255,255,.5);transition:color .2s}
+  .tabbar [aria-current=page]{color:#fff}
+  .tabbar [aria-current=page] svg{color:#8d98ff;animation:tabin .3s var(--ease)}
+  @keyframes tabin{from{transform:translateY(3px) scale(.85)}}
+  .fab:not([hidden]){border-radius:50%;background:var(--hot);color:#fff;box-shadow:0 10px 24px -6px rgba(255,79,139,.6)}
+  .moresheet{border-radius:18px}
+  dialog:not(.qadlg){margin:auto 0 0;width:100%;max-width:100%;border-radius:22px 22px 0 0;border-bottom:0;max-height:92vh;padding-bottom:env(safe-area-inset-bottom)}
+  dialog:not(.qadlg)[open]{animation:sheetin .3s var(--ease)}
+  @keyframes sheetin{from{transform:translateY(40px);opacity:.4}}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(min-width:821px){.home .grid2>div:last-child>.sechead:first-child,.home .grid2>div:last-child>.sechead:first-child .meta{color:#fff}}
