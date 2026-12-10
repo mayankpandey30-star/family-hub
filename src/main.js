@@ -787,6 +787,7 @@ document.addEventListener('visibilitychange', applyWake);
 // Each grown-up's briefing for the day is kept in another (type homebrief), so it's written once a day per
 // person, whichever device they open. Which family member a login is: members[].login holds the login's id.
 const HOMESET_ID = 'home-settings', BRIEF_ID = 'home-brief';
+const BRIEF_V = 2; // raise to have today's briefings written again after a change to the facts or the prompt
 const homeSet = () => S.events.find((e) => e.id === HOMESET_ID) || {};
 const briefRec = () => S.events.find((e) => e.id === BRIEF_ID) || {};
 S.wx = { state: 'idle', key: '', data: null };
@@ -879,16 +880,21 @@ function briefFacts(me, clashes, due, sugs, look) {
   if (t) { const n = Math.round((parse(t.date) - d) / 864e5); if (n >= 0 && n <= 30) { const pack = S.todos.filter((x) => x.trip === t.id && isPack(x)); trip = t.title + ' is ' + tripWhen(t) + (n <= 21 && n > 0 && !pack.some((x) => x.done) ? ', and packing hasn’t started' : ''); } }
   const wx = S.wx.data ? H.weatherSummary(S.wx.data, fmtT) : null, tips = S.wx.data ? H.wearTips(S.wx.data, homeCtx()) : [];
   const who = (e) => { const a = whoArr(e).map(mem).filter(Boolean).map((m) => m.name); return a.length ? a.join(', ') : 'everyone'; };
+  // Every fact carries its own day, worked out on this device in the family's own time zone, so the
+  // briefing can't move something to the wrong day. (The first version sent suggestions without a date,
+  // and Claude took a Monday pick-up to be today.)
+  const tm = ymd(addDays(d, 1));
+  const day = (k) => { if (!k) return 'no date'; const n = Math.round((parse(k) - d) / 864e5), nm = DOW[parse(k).getDay()] + ' ' + fmtDL(k); return k === td ? 'TODAY, ' + nm : k === tm ? 'tomorrow, ' + nm : n < 0 ? nm + ', ' + -n + (n === -1 ? ' day ago' : ' days ago') : nm + ', in ' + n + ' days'; };
   const lines = [
-    'Today: ' + DOW[d.getDay()] + ' ' + fmtDL(td, true) + '. ' + (dayType || (we ? 'Weekend.' : '')),
-    wx ? 'Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
-    ...tips.map((r) => 'Wear' + (H.wearDay() ? ' tomorrow' : '') + ': ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
-    ...evs.map((e) => 'Diary today: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')'),
-    ...clashes.map((c) => 'Clash ' + fmtD(c.date) + ': ' + c.kidNames.join(' and ') + ' has ' + c.e.title + ' at ' + fmtT(c.e.time) + ' but ' + c.busy.map(({ g, b }) => g.name + ' has ' + b.title).join(' and ') + '.'),
-    ...due.slice(0, 5).map((x) => 'To-do ' + (x.due < td ? 'overdue' : 'due today') + ': ' + x.text + ' (' + who(x) + ')'),
-    ...sugs.slice(0, 4).map((s) => 'Suggested: ' + s.text),
-    trip ? 'Trip: ' + trip + '.' : '',
-    ...look.slice(0, 4).map((x) => 'Later: ' + x.when + ', ' + x.title),
+    'Today is ' + DOW[d.getDay()] + ' ' + fmtDL(td, true) + '. Tomorrow is ' + DOW[parse(tm).getDay()] + ' ' + fmtDL(tm) + '. ' + (dayType || (we ? 'Weekend.' : '')),
+    wx ? '[' + day(td) + '] Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
+    ...tips.map((r) => '[' + day(H.wearDay() ? tm : td) + '] What to wear: ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
+    ...evs.map((e) => '[' + day(td) + '] Diary: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')'),
+    ...clashes.map((c) => '[' + day(c.date) + '] Clash: ' + c.kidNames.join(' and ') + ' has ' + c.e.title + ' at ' + fmtT(c.e.time) + ' but ' + c.busy.map(({ g, b }) => g.name + ' has ' + b.title).join(' and ') + '.'),
+    ...due.slice(0, 5).map((x) => '[' + day(x.due) + '] To-do ' + (x.due < td ? 'overdue' : 'due') + ': ' + x.text + ' (' + who(x) + ')'),
+    ...sugs.slice(0, 4).map((s) => '[' + day(s.date) + '] Suggested to-do: ' + s.text + (s.on && s.on !== s.date ? ' (the event itself is ' + day(s.on) + ')' : '')),
+    trip ? '[' + day(t.date) + '] Trip: ' + trip + '.' : '',
+    ...look.slice(0, 4).map((x) => '[' + day(x.sort) + '] Further ahead: ' + x.title + (x.when && !/^\d/.test(x.when) ? ' (' + x.when + ')' : '')),
   ].filter(Boolean);
   return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length, trip, lines };
 }
@@ -897,7 +903,7 @@ async function maybeBrief(me, f) {
   if (S.mode !== 'db' || !me || H.isKid(me) || S.briefAi === false || briefBusy || new Date().getHours() < 5) return;
   if (S.g.state === 'loading' || S.wx.state === 'loading') return; // wait until the diary and weather are in
   const r0 = briefRec(), td = ymd(new Date());
-  if (r0.b?.[me.id]?.d === td || Date.now() - (r0.asking?.[me.id] || 0) < 600000) return;
+  if ((r0.b?.[me.id]?.d === td && r0.b[me.id].v === BRIEF_V) || Date.now() - (r0.asking?.[me.id] || 0) < 600000) return;
   briefBusy = true;
   put('events', { ...r0, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', asking: { ...(r0.asking || {}), [me.id]: Date.now() } });
   try {
@@ -908,7 +914,7 @@ async function maybeBrief(me, f) {
     if (!j.enabled) { S.briefAi = false; return; }
     if (!j.text) return;
     const r = briefRec();
-    put('events', { ...r, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', b: { ...(r.b || {}), [me.id]: { d: td, text: String(j.text).slice(0, 600), at: Date.now() } } });
+    put('events', { ...r, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', b: { ...(r.b || {}), [me.id]: { d: td, v: BRIEF_V, text: String(j.text).slice(0, 600), at: Date.now() } } });
   } catch (e) { /* the plain briefing stays */ } finally { briefBusy = false; }
 }
 function vHome() {
@@ -923,7 +929,7 @@ function homeHTML() {
   const due = S.todos.filter((t) => !isPack(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
   const f = briefFacts(me, clashes, due, sugs, look);
-  const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td;
+  const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V;
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   const evs = eventsOn(d), dinner = mealName(mealOn(d)), dueToday = due.length;
   const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('') + '</div></div>' : '';
