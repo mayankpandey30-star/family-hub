@@ -1,4 +1,5 @@
-// Suggested to-dos (some with a time to be reminded at) from what's coming up in the diary.
+// Suggested to-dos (some with a time to be reminded at) from what's coming up in the diary, and from
+// jobs Claude spotted in new emails (main.js scanMailJobs).
 //
 // Built-in rules cover the common cases for free (trips and flights, birthdays, school trips,
 // appointments, dressing-up days, matches, parents' evenings, weddings, exams). Unusual one-off events
@@ -82,7 +83,8 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').r
 // occ: upcoming one-day events [{src, id|gid, title, notes, date, time, who[], rec, trip}] (trip = id of a trip it falls in)
 // trips: trip records. ai: cached Claude results [{k: evKey, s: [{kind, text, days, time}]}].
 // skip: keys already added or dismissed. items: existing to-dos (to avoid repeats).
-export function suggest({ today, occ, trips, ai, skip, items }) {
+// mail: jobs Claude found in new emails [{k: email id, subj, url, s: [{text, date, time, trip}]}].
+export function suggest({ today, occ, trips, ai, skip, items, mail }) {
   const td = ymd(today), out = [], skipSet = new Set(skip || []);
   const have = new Set((items || []).map((x) => norm(x.text)));
   const haveSug = new Set((items || []).map((x) => x.sug).filter(Boolean));
@@ -109,7 +111,13 @@ export function suggest({ today, occ, trips, ai, skip, items }) {
     if (r && (!e.rec || r.routine)) { r.make(e).forEach((s, i) => push(r.id + ':' + k + ':' + i, s, e, 'rule')); continue; }
     for (const [i, s] of (aiMap.get(k) || []).entries()) push('ai:' + k + ':' + i, s, e, 'ai');
   }
-  return out.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')) || a.text.localeCompare(b.text));
+  const old = ymd(addDays(today, -7));
+  for (const m of mail || []) for (const [i, j] of (m.s || []).entries()) {
+    const key = 'mail:' + m.k + ':' + i;
+    if (skipSet.has(key) || haveSug.has(key) || have.has(norm(j.text)) || (j.date && j.date < old)) continue; // a deadline long gone: drop it
+    out.push({ key, kind: 'todos', text: j.text, date: j.date ? (j.date > td ? j.date : td) : '', late: !!j.date && j.date < td, time: j.time || '', list: j.trip ? 'Trip' : 'Home', who: [], trip: j.trip || '', why: m.subj || 'an email', on: '', url: m.url || '', src: 'mail' });
+  }
+  return out.sort((a, b) => ((a.date || '9999') + (a.time || '')).localeCompare((b.date || '9999') + (b.time || '')) || a.text.localeCompare(b.text));
 }
 
 // Events worth asking Claude about: one-off, coming up soon, no rule fits, not asked about before.
