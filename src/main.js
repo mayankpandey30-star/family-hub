@@ -32,8 +32,20 @@ function useLocal() {
   const j = store.loadLocal();
   for (const c of COLS) S[c] = Array.isArray(j[c]) ? j[c] : [];
   if (Array.isArray(j.members) && j.members.length) S.members = j.members;
+  migrateReminders();
   banner('Try-it-out mode: changes are saved on this device only. Follow SETUP.md to turn on family logins and sharing.');
   render();
+}
+// Reminders are now to-dos with a due date and an optional time. Any reminder still saved the old way
+// (or added by an older copy of the app) is turned into a to-do with the same id, keeping its date,
+// time, people and trip, so nothing is lost and it is never shown twice.
+function migrateReminders() {
+  const old = S.reminders || []; if (!old.length) return;
+  S.reminders = [];
+  for (const r of old) {
+    const { date, ...rest } = r;
+    put('todos', { ...rest, list: r.list || (r.trip ? 'Trip' : 'Home'), due: date || '', time: date ? r.time || '' : '', created: r.created || Date.now() });
+  }
 }
 const saveLocal = () => store.saveLocal({ events: S.events, todos: S.todos, reminders: S.reminders, members: S.members });
 
@@ -63,7 +75,7 @@ async function openHousehold(hh) {
   S.hh = hh;
   if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x }));
   Object.assign(S, await store.loadItems(hh.id));
-  S.mode = 'db'; banner(''); render();
+  S.mode = 'db'; migrateReminders(); banner(''); render();
   QA.onReady();
   startGoogle();
   setTimeout(() => { if (!G.configured() || S.g.state !== 'ok') askClaudeForSuggestions(); }, 8000);
@@ -79,7 +91,7 @@ async function reloadShared() {
     const hh = await store.myHousehold();
     if (hh) { S.hh = hh; if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x })); }
     Object.assign(S, await store.loadItems(S.hh.id));
-    banner(''); render();
+    migrateReminders(); banner(''); render();
   } catch (e) { banner('Can’t reach the family data right now. Showing what was last loaded.'); }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { scheduleReload(); refreshGoogle(); } });
@@ -196,7 +208,7 @@ function mailHTML() {
   if (S.g.state !== 'ok' && S.g.state !== 'loading') h += gPrompt('email');
   const m = S.mail;
   if (m.items) {
-    h += m.items.length ? '<ul class="items">' + m.items.map((x, i) => '<li class="it"><span class="tx">' + esc(x.subject) + '<span class="sn">' + (x.account ? '<span class="gtag">' + esc(x.account) + '</span> ' : '') + esc(x.from) + (x.snippet ? ' · ' + esc(x.snippet) : '') + '</span></span><div class="ma"><button class="btn small ghost" data-mailrem="' + i + '">+ Reminder</button><button class="btn small ghost" data-mailev="' + i + '">+ Event</button>' + (x.url ? '<a class="btn small ghost" href="' + esc(x.url) + '" target="_blank" rel="noopener">Open</a>' : '') + '</div></li>').join('') + '</ul>' : '<p class="empty">No family emails in the last two weeks.</p>';
+    h += m.items.length ? '<ul class="items">' + m.items.map((x, i) => '<li class="it"><span class="tx">' + esc(x.subject) + '<span class="sn">' + (x.account ? '<span class="gtag">' + esc(x.account) + '</span> ' : '') + esc(x.from) + (x.snippet ? ' · ' + esc(x.snippet) : '') + '</span></span><div class="ma"><button class="btn small ghost" data-mailrem="' + i + '">+ To-do</button><button class="btn small ghost" data-mailev="' + i + '">+ Event</button>' + (x.url ? '<a class="btn small ghost" href="' + esc(x.url) + '" target="_blank" rel="noopener">Open</a>' : '') + '</div></li>').join('') + '</ul>' : '<p class="empty">No family emails in the last two weeks.</p>';
     if (m.at) h += '<p class="note">Checked ' + esc(new Date(m.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</p>';
   }
   if (S.g.state !== 'off') h += '<details><summary class="note" style="cursor:pointer;min-height:32px">Change what to look for</summary><form id="mailForm"><input name="q" value="' + esc(S.mailQ) + '" aria-label="Gmail search"><div class="acts" style="justify-content:flex-start"><button class="btn small">Save</button><button type="button" class="btn small ghost" data-mailreset="1">Reset</button></div></form></details>';
@@ -270,33 +282,32 @@ function evRow(e, d, now) {
   const act = e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"';
   return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' && !e.type ? '<span>↻ ' + esc(REPEAT_LABEL[e.repeat] || e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
 }
+// A to-do can have a due date and, optionally, a time to be reminded at (what used to be a separate reminder).
+const todoLate = (t) => { if (t.done || !t.due) return false; const n = new Date(), td = ymd(n); return t.due < td || (t.due === td && !!t.time && t.time < pad(n.getHours()) + ':' + pad(n.getMinutes())); };
+const todoSort = (a, b) => ((a.due || '9') + (a.time || '')).localeCompare((b.due || '9') + (b.time || ''));
 function todoItem(t, inTrip) {
-  const due = t.due ? '<span class="meta' + (!t.done && t.due < ymd(new Date()) ? ' late' : '') + '">' + esc(fmtD(t.due)) + '</span>' : '';
+  const td = ymd(new Date()), tm = ymd(addDays(new Date(), 1));
+  const due = t.due ? '<span class="meta' + (todoLate(t) ? ' late' : '') + '">' + esc(t.due === td ? 'Today' : t.due === tm ? 'Tomorrow' : fmtD(t.due)) + (t.time ? ' ' + esc(fmtT(t.time)) : '') + '</span>' : '';
   return '<li class="it' + (t.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(t.id) + '"' + (t.done ? ' checked' : '') + ' aria-label="Done"><span class="tx" data-edit="todos" data-id="' + esc(t.id) + '">' + esc(t.text) + '<span class="who">' + whoTags(t) + (inTrip === true ? '' : tripTag(t)) + '</span></span>' + due + '<button class="x" data-del="todos" data-id="' + esc(t.id) + '" aria-label="Delete">×</button></li>';
 }
-function remItem(r, inTrip) {
-  const td = ymd(new Date()); const late = !r.done && r.date && (r.date < td || (r.date === td && r.time && r.time < pad(new Date().getHours()) + ':' + pad(new Date().getMinutes())));
-  return '<li class="it' + (r.done ? ' done' : '') + '"><input type="checkbox" data-tog="reminders" data-id="' + esc(r.id) + '"' + (r.done ? ' checked' : '') + ' aria-label="Done"><span class="tx" data-edit="reminders" data-id="' + esc(r.id) + '">' + esc(r.text) + '<span class="who">' + whoTags(r) + (inTrip === true ? '' : tripTag(r)) + '</span></span><span class="meta' + (late ? ' late' : '') + '">' + (r.date ? esc(r.date === td ? 'Today' : fmtD(r.date)) : '') + (r.time ? ' ' + esc(fmtT(r.time)) : '') + '</span><button class="x" data-del="reminders" data-id="' + esc(r.id) + '" aria-label="Delete">×</button></li>';
-}
-const remSort = (a, b) => ((a.date || '9') + (a.time || '')).localeCompare((b.date || '9') + (b.time || ''));
+
 
 function vToday() {
   const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
   const evs = eventsOn(d);
   let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 class="daylabel">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
-  const rems = S.reminders.filter((r) => !r.done && forWho(r) && (!r.date || r.date <= ymd(addDays(d, 1)))).sort(remSort);
-  const todos = S.todos.filter((t) => !isPack(t) && !t.done && forWho(t)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, 10);
+  const todos = S.todos.filter((t) => !isPack(t) && !t.done && forWho(t)).sort(todoSort).slice(0, 10);
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') + '<section class="sec panel"><div class="sechead"><h2>Reminders</h2><button class="btn small ghost" data-new="reminders">+ Add</button></div>' + (rems.length ? '<ul class="items">' + rems.map(remItem).join('') + '</ul>' : '<p class="empty">No reminders due.</p>') + '</section>' +
-    '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
+    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
+    '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><div style="display:flex;gap:6px"><button class="btn small ghost" data-new="todos">+ Add</button><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
 }
 /* weekly planner: dinner and what's due, under each day's events */
 function planExtras(d, k) {
   const ml = mealName(mealOn(d));
-  const due = S.todos.filter((t) => t.due === k && forWho(t)).map((t) => ['todos', t, t.text]).concat(S.reminders.filter((r) => r.date === k && forWho(r)).map((r) => ['reminders', r, r.text]));
+  const due = S.todos.filter((t) => t.due === k && forWho(t)).sort(todoSort).map((t) => ['todos', t, t.text + (t.time ? ' · ' + fmtT(t.time) : '')]);
   let h = '<div class="wplan"><div class="wsec"><span class="wlab">Dinner</span><button class="wdin' + (ml ? '' : ' empty') + '" data-meal="' + k + '">' + (ml ? esc(ml) : 'Plan dinner') + '</button></div>';
   if (due.length) h += '<div class="wsec"><span class="wlab">Due</span>' + due.map(([c, o, tx]) => '<label class="cb' + (o.done ? ' on' : '') + '"><input type="checkbox" data-tog="' + c + '" data-id="' + esc(o.id) + '"' + (o.done ? ' checked' : '') + '><span>' + esc(tx) + '</span></label>').join('') + '</div>';
   return h + '</div>';
@@ -311,7 +322,7 @@ function vWeek() {
   const end = addDays(start, 6);
   return '<div class="sechead"><h2>' + MON[start.getMonth()] + ' ' + start.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-wk="-1">← Prev</button><button class="btn small ghost" data-wk="0">This week</button><button class="btn small ghost" data-wk="1">Next →</button><button class="btn small" data-new="events" data-date="' + ymd(S.weekOff ? start : base) + '">+ Event</button></div></div>' + calNote() + '<div class="week">' + cols + '</div>';
 }
-// Shows only one trip's to-dos and reminders when a trip is picked (S.tripFilter), on To-dos and Reminders alike.
+// Shows only one trip's to-dos when a trip is picked (S.tripFilter).
 S.tripFilter = '';
 function tripFilterBar(items) {
   const ids = [...new Set(items.map((x) => x.trip).filter((id) => tripById(id)))];
@@ -325,19 +336,10 @@ function vTodos() {
   const lists = [...new Set([...LISTS, ...plain.map((t) => t.list || 'Home')])];
   const sel = S.who === 'all' ? 'all' : S.who;
   const tripsWith = trips().filter((t) => tripTodos(t).length && (!S.tripFilter || S.tripFilter === t.id));
-  const panel = (key, title, sub, it) => { const dn = it.filter((t) => t.done).length; it.sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9')); return '<section class="panel"><div class="sechead"><h3>' + title + ' <span class="meta">' + (it.length - dn) + ' left</span></h3>' + (dn ? '<button class="btn small ghost" data-clear="' + esc(key) + '">Clear done</button>' : '') + '</div>' + sub + (it.length ? '<ul class="items">' + it.map((x) => todoItem(x, key.startsWith('trip:'))).join('') + '</ul>' : '<p class="empty">Empty.</p>') + '</section>'; };
-  return '<div class="sechead"><h2>To-do lists</h2>' + tripFilterBar(S.todos.filter((t) => !isPack(t))) + '</div><form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="List">' + lists.map((l) => '<option>' + esc(l) + '</option>').join('') + upcomingTrips().map((t) => '<option value="trip:' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date"><button class="btn">Add</button></form>' + sugPanel(sugFor('todos'), { limit: 6 }) +
+  const panel = (key, title, sub, it) => { const dn = it.filter((t) => t.done).length; it.sort((a, b) => (a.done - b.done) || todoSort(a, b)); return '<section class="panel"><div class="sechead"><h3>' + title + ' <span class="meta">' + (it.length - dn) + ' left</span></h3>' + (dn ? '<button class="btn small ghost" data-clear="' + esc(key) + '">Clear done</button>' : '') + '</div>' + sub + (it.length ? '<ul class="items">' + it.map((x) => todoItem(x, key.startsWith('trip:'))).join('') + '</ul>' : '<p class="empty">Empty.</p>') + '</section>'; };
+  return '<div class="sechead"><h2>To-do lists</h2>' + tripFilterBar(S.todos.filter((t) => !isPack(t))) + '</div><form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="List">' + lists.map((l) => '<option>' + esc(l) + '</option>').join('') + upcomingTrips().map((t) => '<option value="trip:' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' + sugPanel(sugFor(null), { limit: 6 }) +
     '<div class="lists">' + (S.tripFilter ? '' : lists.map((l) => panel(l, esc(l), '', plain.filter((t) => (t.list || 'Home') === l && forWho(t)))).join('')) +
     tripsWith.map((t) => panel('trip:' + t.id, esc(t.title) + ' trip', '<p class="note" style="margin:-4px 0 6px">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · <a href="#trips">Trip plan</a></p>', tripTodos(t).filter(forWho))).join('') + '</div>';
-}
-function vRem() {
-  const td = ymd(new Date()); const all = S.reminders.filter((r) => forWho(r) && (!S.tripFilter || r.trip === S.tripFilter)).sort(remSort);
-  const up = upcomingTrips();
-  const grp = [['Overdue', all.filter((r) => !r.done && r.date && r.date < td)], ['Today', all.filter((r) => !r.done && r.date === td)], ['Coming up', all.filter((r) => !r.done && (!r.date || r.date > td))]];
-  const done = all.filter((r) => r.done);
-  return '<div class="sechead"><h2>Reminders</h2>' + tripFilterBar(S.reminders) + '</div><form class="add' + (up.length ? ' withtrip' : '') + '" id="addRem"><input name="text" placeholder="Remind us to…" required aria-label="Reminder"><select name="who" aria-label="For">' + optMembers(S.who, 'Everyone') + '</select>' + (up.length ? '<select name="trip" aria-label="Trip"><option value="">No trip</option>' + up.map((t) => '<option value="' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : '') + '<input type="date" name="date" value="' + td + '" aria-label="Date"><input type="time" name="time" aria-label="Time"><button class="btn">Add</button></form>' + sugPanel(sugFor('reminders'), { limit: 6 }) +
-    '<div class="lists">' + grp.map(([h, l]) => '<section class="panel"><h3 style="margin-bottom:8px">' + h + '</h3>' + (l.length ? '<ul class="items">' + l.map(remItem).join('') + '</ul>' : '<p class="empty">None.</p>') + '</section>').join('') + '</div>' +
-    (done.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:800;min-height:44px">Done (' + done.length + ')</summary><ul class="items">' + done.map(remItem).join('') + '</ul></details>' : '');
 }
 function vFamily() {
   return '<div class="sechead"><h2>Your family</h2></div><p class="note">Change the names and pick a colour for each person, then press Save. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
@@ -388,7 +390,7 @@ function vMeals() {
       : '<div class="panel"><p class="empty">No recipes yet. Add the family favourites with their ingredients, then plan them into the week.</p></div>');
 }
 
-/* ---------- suggested reminders and to-dos from the diary (see suggest.js) ---------- */
+/* ---------- suggested to-dos from the diary (see suggest.js) ---------- */
 // One shared record (kind events, type suggester) remembers, for the whole family:
 //   done    keys of suggestions someone added or dismissed. They are never offered again.
 //   ai      Claude's ideas for unusual upcoming events, kept until the event has passed.
@@ -421,12 +423,12 @@ function diaryOcc() {
 }
 function suggestions() {
   const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, skip: r.done, items: [...S.todos, ...S.reminders] });
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, skip: r.done, items: S.todos });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
   const td = ymd(new Date());
-  const when = s.kind === 'todos' ? 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date)) : 'Reminder ' + (s.date === td ? 'today' : fmtD(s.date)) + (s.time ? ', ' + fmtT(s.time) : '');
+  const when = s.time ? 'Remind ' + (s.date === td ? 'today' : fmtD(s.date)) + ', ' + fmtT(s.time) : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date));
   const ev = s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
   return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(when) + ' · ' + esc(ev) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
     '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
@@ -445,8 +447,7 @@ function markSuggestions(keys, on) {
 function addSuggestion(key) {
   const s = suggestions().find((x) => x.key === key); if (!s) return;
   const base = { id: uid(), text: s.text, who: s.who, done: false, sug: s.key, ...(s.trip ? { trip: s.trip } : {}) };
-  if (s.kind === 'todos') put('todos', { ...base, list: s.list || 'Home', due: s.date, created: Date.now() });
-  else put('reminders', { ...base, date: s.date, time: s.time || '' });
+  put('todos', { ...base, list: s.list || (s.trip ? 'Trip' : 'Home'), due: s.date, time: s.time || '', created: Date.now() });
   markSuggestions([key], true);
   toast('Added “' + s.text + '”');
 }
@@ -481,13 +482,12 @@ async function askClaudeForSuggestions() {
 /* ---------- trips: type trip, date..until shown as all-day on the calendar; packing items are to-dos with a trip id ---------- */
 const trips = () => S.events.filter((e) => e.type === 'trip' && e.date).sort((a, b) => a.date.localeCompare(b.date));
 const tripEnd = (t) => (t.until && t.until >= t.date ? t.until : t.date);
-// Trip planning: a trip's to-dos and reminders are ordinary to-dos and reminders with a trip id, so they
-// are the same items in the main To-dos and Reminders lists (tick one anywhere, it's ticked everywhere).
+// Trip planning: a trip's to-dos are ordinary to-dos with a trip id, so they are the same items as in
+// the main To-dos list (tick one anywhere, it's ticked everywhere).
 // Packing items are to-dos with list "Packing" and stay on the trip only.
 const tripById = (id) => (id ? S.events.find((e) => e.id === id && e.type === 'trip') : null);
 const isPack = (x) => !!x.trip && (x.list || 'Packing') === 'Packing';
 const tripTodos = (t) => S.todos.filter((x) => x.trip === t.id && !isPack(x));
-const tripRems = (t) => S.reminders.filter((x) => x.trip === t.id);
 function tripTag(x) { const t = tripById(x.trip); return t ? '<a class="ttag" href="#trips" title="Part of the ' + esc(t.title) + ' trip">' + esc(t.title) + ' trip</a>' : ''; }
 // Common jobs before a trip, offered as one-tap to-dos (due a few days before) until they've been added.
 const TRIP_JOBS = [['Check in online', 1, /flight/i], ['Book airport parking or a lift', 7, /flight/i], ['Travel insurance', 14, null], ['Get some currency', 5, null], ['Check passports are in date', 30, /flight/i], ['Arrange pet or plant care', 7, null], ['Download tickets and boarding passes', 2, null]];
@@ -588,10 +588,9 @@ function tfHTML() {
   const when = at ? 'Last checked ' + esc(new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })) : '';
   return '<div class="finder quiet"><p class="note">' + (tf.busy ? 'Checking for new bookings…' : 'New flights, hotels and other bookings in your email and calendar are added as trips automatically. ' + when + ' · <button class="linkish" data-tfscan="1">Check now</button>') + '</p>' + (tf.err ? '<p class="note err">' + esc(tf.err) + '</p>' : '') + '</div>';
 }
-// The trip's own to-dos and reminders, side by side. They're the same items as in the main lists.
+// The trip's own to-dos. They're the same items as in the main To-dos list.
 function tripPlan(t, trav) {
-  const td = tripTodos(t).sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9'));
-  const rm = tripRems(t).sort((a, b) => (a.done - b.done) || remSort(a, b));
+  const td = tripTodos(t).sort((a, b) => (a.done - b.done) || todoSort(a, b));
   const two = (x) => String(x).toLowerCase().split(/\s+/).slice(0, 2).join(' ');
   const have = new Set(td.map((x) => two(x.text)));
   const flying = /flight|fly|airport/i.test(t.bookings || '') || (t.srcKeys || []).some((k) => k.startsWith('flight'));
@@ -600,12 +599,9 @@ function tripPlan(t, trav) {
   const left = td.filter((x) => !x.done).length;
   return '<div class="plan">' +
     '<div><div class="sechead"><span class="wlab">To-dos · ' + (td.length ? left + ' left' : 'none yet') + '</span></div>' +
-      '<form class="add addtt" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Book parking, get currency…" required aria-label="To-do">' + who + '<input type="date" name="due" aria-label="Due" max="' + esc(tripEnd(t)) + '"><button class="btn">Add</button></form>' +
+      '<form class="add addtt" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Book parking, get currency…" required aria-label="To-do">' + who + '<input type="date" name="due" aria-label="Due" max="' + esc(tripEnd(t)) + '"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
       (td.length ? '<ul class="items">' + td.map((x) => todoItem(x, true)).join('') + '</ul>' : '') +
       (jobs.length ? '<div class="jobs"><span class="note">Often needed:</span> ' + jobs.map(([txt, days]) => '<button class="chip" data-tjob="' + esc(t.id) + '" data-text="' + esc(txt) + '" data-days="' + days + '">+ ' + esc(txt) + '</button>').join('') + '</div>' : '') + '</div>' +
-    '<div><div class="sechead"><span class="wlab">Reminders</span></div>' +
-      '<form class="add addtr" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Remind us to…" required aria-label="Reminder"><input type="date" name="date" aria-label="Date" value="' + esc(ymd(addDays(parse(t.date), -1)) < ymd(new Date()) ? ymd(new Date()) : ymd(addDays(parse(t.date), -1))) + '"><input type="time" name="time" aria-label="Time"><button class="btn">Add</button></form>' +
-      (rm.length ? '<ul class="items">' + rm.map((x) => remItem(x, true)).join('') + '</ul>' : '<p class="empty">Nothing yet. These also show on the Reminders tab.</p>') + '</div>' +
     '</div>';
 }
 function vTrips() {
@@ -729,7 +725,7 @@ async function applyWake() {
 }
 document.addEventListener('visibilitychange', applyWake);
 
-const VIEWS = { today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, reminders: vRem, family: vFamily, board: vBoard };
+const VIEWS = { today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -739,7 +735,7 @@ function render() {
   if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
   renderChips();
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addRem,#famForm,#mailForm,#addBreak,.addpack,.addtt,.addtr'); if (keep) return;
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#famForm,#mailForm,#addBreak,.addpack,.addtt'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
   $('view').innerHTML = VIEWS[S.view]();
@@ -755,11 +751,9 @@ function openDlg(c, obj, isNew, opts = {}) {
   else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="Takeaway, leftovers, eating out…"><p class="note">Leave both empty to clear this day.</p>';
   else if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
     '<div class="row2"><div><label for="f_r">Repeats</label><select id="f_r" name="repeat">' + REPEATS.map(([v, l]) => '<option value="' + v + '"' + ((o.repeat || 'none') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div><div><label for="f_u">Until (optional)</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '"></div></div><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
-  const tripSel = (c === 'todos' && !isPack(o)) || c === 'reminders' ? (() => { const ts = trips().filter((t) => tripEnd(t) >= ymd(new Date()) || t.id === o.trip); return ts.length ? '<label for="f_trip">Trip</label><select id="f_trip" name="trip"><option value="">Not part of a trip</option>' + ts.map((t) => '<option value="' + esc(t.id) + '"' + (o.trip === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : ''; })() : '';
-  if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + picks;
+  const tripSel = c === 'todos' && !isPack(o) ? (() => { const ts = trips().filter((t) => tripEnd(t) >= ymd(new Date()) || t.id === o.trip); return ts.length ? '<label for="f_trip">Trip</label><select id="f_trip" name="trip"><option value="">Not part of a trip</option>' + ts.map((t) => '<option value="' + esc(t.id) + '"' + (o.trip === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : ''; })() : '';
+  if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + (isPack(o) ? '' : '<label for="f_s">Remind me at (optional)</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '">') + picks;
   if (c === 'todos') h += tripSel;
-  if (c === 'reminders') h += '<label for="f_t">Reminder</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '"></div><div><label for="f_s">Time</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div></div>' + picks;
-  if (c === 'reminders') h += tripSel;
   h += '<div class="acts">' + (isNew || opts.noDelete ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
   df.innerHTML = h; try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } setTimeout(() => $('f_t')?.focus(), 30);
 }
@@ -767,13 +761,14 @@ df.addEventListener('submit', (e) => {
   e.preventDefault(); if (!cur) return; const fd = new FormData(df); const o = { ...cur.obj };
   for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
   o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
+  if (cur.c === 'todos' && !o.due) o.time = '';
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
   if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
   if (o.type === 'meal' && o.recipe) o.title = '';
   if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   const after = cur.after; put(cur.c, o); dlg.close(); cur = null; if (after) after(o);
 });
-df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; if (obj.type === 'trip') { S.todos.filter((x) => x.trip === obj.id).forEach((x) => del('todos', x.id)); S.reminders.filter((x) => x.trip === obj.id).forEach((x) => del('reminders', x.id)); } del(c, obj.id); } });
+df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; if (obj.type === 'trip') { S.todos.filter((x) => x.trip === obj.id).forEach((x) => del('todos', x.id)); } del(c, obj.id); } });
 
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
@@ -788,7 +783,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.mailreset) { S.mailQ = MAILQ_DEF; try { localStorage.removeItem('fh-mailq'); } catch (x) {} t.blur(); refreshGoogle(); return; }
   if (t.dataset.mailrem || t.dataset.mailev) {
     const x = (S.mail.items || [])[+(t.dataset.mailrem || t.dataset.mailev)]; if (!x) return; const pre = S.who === 'all' ? [] : [S.who]; const td = ymd(new Date());
-    if (t.dataset.mailrem) openDlg('reminders', { id: uid(), text: x.subject, date: td, time: '', who: pre, done: false }, true); else openDlg('events', { id: uid(), title: x.subject, date: td, time: '', end: '', who: pre, repeat: 'none', notes: 'From email' }, true); return;
+    if (t.dataset.mailrem) openDlg('todos', { id: uid(), text: x.subject, list: 'Home', due: td, time: '', who: pre, done: false, created: Date.now() }, true); else openDlg('events', { id: uid(), title: x.subject, date: td, time: '', end: '', who: pre, repeat: 'none', notes: 'From email' }, true); return;
   }
   if (t.dataset.who) { S.who = t.dataset.who; try { localStorage.setItem('fh-who', S.who); } catch (x) {} render(); return; }
   if (t.dataset.new) {
@@ -850,13 +845,11 @@ document.addEventListener('submit', (e) => {
   const f = e.target; if (f.id === 'dform') return; e.preventDefault(); const fd = new FormData(f);
   if (['authForm', 'resetForm', 'pwForm'].includes(f.id)) { authSubmit(f, fd); return; }
   if (['joinForm', 'createForm'].includes(f.id)) { setupSubmit(f, fd); return; }
-  if (f.id === 'addTodo') { const w = fd.get('who'); const ls = String(fd.get('list') || 'Home'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), ...(ls.startsWith('trip:') ? { trip: ls.slice(5), list: 'Trip' } : { list: ls }), who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
-  if (f.id === 'addRem') { const w = fd.get('who'); const tr = String(fd.get('trip') || ''); put('reminders', { id: uid(), text: String(fd.get('text')).trim(), ...(tr ? { trip: tr } : {}), who: w && w !== 'all' ? [w] : [], date: fd.get('date') || '', time: fd.get('time') || '', done: false }); document.activeElement.blur(); render(); $('view').querySelector('#addRem [name=text]')?.focus(); }
-  if (f.classList.contains('addtt') || f.classList.contains('addtr')) {
-    const tid = f.dataset.trip, w = String(fd.get('who') || ''), text = String(fd.get('text') || '').trim(), isTodo = f.classList.contains('addtt');
-    if (isTodo) put('todos', { id: uid(), trip: tid, text, list: 'Trip', who: w ? [w] : [], due: String(fd.get('due') || ''), done: false, created: Date.now() });
-    else put('reminders', { id: uid(), trip: tid, text, who: [], date: String(fd.get('date') || ''), time: String(fd.get('time') || ''), done: false });
-    document.activeElement.blur(); render(); $('view').querySelector('.' + (isTodo ? 'addtt' : 'addtr') + '[data-trip="' + tid + '"] [name=text]')?.focus(); return;
+  if (f.id === 'addTodo') { const w = fd.get('who'); const ls = String(fd.get('list') || 'Home'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), ...(ls.startsWith('trip:') ? { trip: ls.slice(5), list: 'Trip' } : { list: ls }), who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', time: fd.get('due') ? String(fd.get('time') || '') : '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
+  if (f.classList.contains('addtt')) {
+    const tid = f.dataset.trip, w = String(fd.get('who') || ''), text = String(fd.get('text') || '').trim(), due = String(fd.get('due') || '');
+    put('todos', { id: uid(), trip: tid, text, list: 'Trip', who: w ? [w] : [], due, time: due ? String(fd.get('time') || '') : '', done: false, created: Date.now() });
+    document.activeElement.blur(); render(); $('view').querySelector('.addtt[data-trip="' + tid + '"] [name=text]')?.focus(); return;
   }
   if (f.classList.contains('addpack')) { const w = String(fd.get('who') || ''); put('todos', { id: uid(), trip: f.dataset.trip, text: String(fd.get('text') || '').trim(), list: 'Packing', who: w ? [w] : [], due: '', done: false, created: Date.now() }); const tid = f.dataset.trip; document.activeElement.blur(); render(); const nf = $('view').querySelector('.addpack[data-trip="' + tid + '"]'); if (nf) { nf.querySelector('[name=who]').value = w; nf.querySelector('[name=text]').focus(); } return; }
   if (f.id === 'addBreak') { const st = String(fd.get('start') || ''), en0 = String(fd.get('end') || ''); const en = en0 && en0 >= st ? en0 : st; saveBreaks([...(termsRec()?.breaks || []), { name: String(fd.get('name') || '').trim(), start: st, end: en }]); document.activeElement.blur(); render(); return; }
@@ -864,7 +857,7 @@ document.addEventListener('submit', (e) => {
   if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }
 });
 function route() {
-  let h = location.hash.slice(1);
+  let h = location.hash.slice(1); if (h === 'reminders') h = 'todos';
   if (h === 'add' || h === 'add-shared') { QA.open(h === 'add-shared'); history.replaceState(null, '', location.pathname + location.search + '#' + (S.view || 'today')); h = S.view; }
   S.view = VIEWS[h] ? h : 'today';
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // a focused box on the old tab mustn't hold up the new one

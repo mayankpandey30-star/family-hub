@@ -292,8 +292,10 @@ textarea{font:15px/1.45 Inter,system-ui,sans-serif;padding:10px 12px;border-radi
 .sugg .ma{display:flex;gap:6px}
 /* trip planning: the trip's own to-dos and reminders */
 .plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 28px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
-.addtt,.addtr{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;margin-bottom:8px}
-.addtt>:first-child,.addtr>:first-child{grid-column:1/-1}
+.addtt{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;margin-bottom:8px}
+.addtt>:first-child{grid-column:1/-1}
+#addTodo{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto}
+@media(max-width:760px){#addTodo{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .jobs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
 .jobs .note{margin:0 2px 0 0}
 .chip{font:500 12.5px Inter,sans-serif;color:var(--mute);background:var(--sunk);border:1px solid var(--line);border-radius:999px;padding:5px 10px;cursor:pointer;min-height:30px}

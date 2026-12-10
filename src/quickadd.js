@@ -5,8 +5,8 @@
 // monthly cap. Android can share straight in when the app is installed (see public/sw.js).
 import { htmlToText } from './tripscan.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'Reminder', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'reminders', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -96,7 +96,7 @@ export function setupQuickAdd(app) {
         if (it.kind === 'todo' && trip) { o.trip = trip.id; o.list = 'Trip'; }
         return { c: 'todos', obj: o };
       }
-      case 'reminder': return { c: 'reminders', obj: { id: uid(), text: it.title, date: it.date, time: it.time, who, done: false, ...(trip ? { trip: trip.id } : {}) } };
+      case 'reminder': return { c: 'todos', obj: { id: uid(), text: it.title, list: trip ? 'Trip' : 'Home', due: it.date || '', time: it.date ? it.time || '' : '', who, done: false, created: Date.now(), ...(trip ? { trip: trip.id } : {}) } };
       case 'trip': return { c: 'events', obj: { id: uid(), type: 'trip', title: it.title, date: it.date, until: it.end_date || it.date, who, bookings: it.notes, notes: '', repeat: 'daily' } };
       case 'booking': {
         if (!trip) return null;

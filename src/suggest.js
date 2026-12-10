@@ -1,4 +1,4 @@
-// Suggested reminders and to-dos from what's coming up in the diary.
+// Suggested to-dos (some with a time to be reminded at) from what's coming up in the diary.
 //
 // Built-in rules cover the common cases for free (trips and flights, birthdays, school trips,
 // appointments, dressing-up days, matches, parents' evenings, weddings, exams). Unusual one-off events
@@ -81,7 +81,7 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').r
 
 // occ: upcoming one-day events [{src, id|gid, title, notes, date, time, who[], rec, trip}] (trip = id of a trip it falls in)
 // trips: trip records. ai: cached Claude results [{k: evKey, s: [{kind, text, days, time}]}].
-// skip: keys already added or dismissed. items: existing to-dos and reminders (to avoid repeats).
+// skip: keys already added or dismissed. items: existing to-dos (to avoid repeats).
 export function suggest({ today, occ, trips, ai, skip, items }) {
   const td = ymd(today), out = [], skipSet = new Set(skip || []);
   const have = new Set((items || []).map((x) => norm(x.text)));
@@ -94,7 +94,7 @@ export function suggest({ today, occ, trips, ai, skip, items }) {
     let date = ymd(addDays(parse(ev.date), -Math.max(0, s.days || 0)));
     if (date < td) date = td;
     if (date > ev.date) date = ev.date;
-    out.push({ key, kind: s.kind, text: s.text, date, time: s.kind === 'reminders' ? (s.time || '') : '', list: s.kind === 'todos' ? (ev.trip ? 'Trip' : s.list || 'Home') : undefined, who: ev.who || [], trip: ev.trip || '', why: ev.title, on: ev.date, src });
+    out.push({ key, kind: s.kind, text: s.text, date, time: s.kind === 'reminders' ? (s.time || '') : '', list: ev.trip ? 'Trip' : s.list || 'Home', who: ev.who || [], trip: ev.trip || '', why: ev.title, on: ev.date, src });
   };
   for (const t of trips || []) {
     if (!(t.date > td) || daysBetween(td, t.date) > TRIP_AHEAD) continue;

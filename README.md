@@ -1,7 +1,7 @@
 # Family Hub
 
 A family command center for the kitchen wall and everyone's phones: today's schedule with a big clock,
-a week view, shared to-do and grocery lists, reminders, and one colour per person with a tap-to-filter
+a week view, shared to-do and grocery lists (a to-do can have a time to be reminded at), and one colour per person with a tap-to-filter
 person bar. It can also show your Google Calendar events and recent school or appointment emails,
 **read only**.
 
@@ -22,7 +22,7 @@ person bar. It can also show your Google Calendar events and recent school or ap
 
 ```
 index.html            page shell
-src/main.js           screens: Today, Week, To-dos, Reminders, Family, sign in, family setup
+src/main.js           screens: Today, Week, School, Meals, Trips, To-dos, Family, board, sign in, family setup
 src/store.js          Supabase (shared) or this-browser-only storage
 src/google.js         read-only Google Calendar and Gmail
 src/style.css         the wall-planner look
