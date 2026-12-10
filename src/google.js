@@ -196,3 +196,57 @@ export async function searchMail(query, max = 8) {
   return lists.flat().sort((x, y) => y.at - x.at).slice(0, Math.max(max, 10));
 }
 function decode(s) { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
+
+/* ---------- Trip finder (read only) ---------- */
+// Wider calendar read for spotting trips: every event in a long window, a few pages at most.
+export async function listEventsWide(cal, from, to) {
+  const acc = accounts.find((a) => a.id === cal.acc) || accounts[0];
+  if (!acc) throw new Expired();
+  const out = []; let page = '';
+  for (let i = 0; i < 4; i++) {
+    const q = new URLSearchParams({ timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
+    if (page) q.set('pageToken', page);
+    const j = await api(acc, 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(cal.id) + '/events?' + q);
+    out.push(...(j.items || []));
+    page = j.nextPageToken || ''; if (!page) break;
+  }
+  return out;
+}
+
+// Booking-looking emails from every account: [{id, account, subject, from, at, html, text, url}].
+// `known` holds message ids already read before (see tripscan.js), which are not fetched again.
+export async function bookingMail(query, known, max = 40) {
+  const lists = await eachAccount(async (a) => {
+    const list = await api(a, 'https://gmail.googleapis.com/gmail/v1/users/me/messages?' + new URLSearchParams({ q: query, maxResults: String(max) }));
+    const ids = (list.messages || []).map((m) => m.id);
+    const out = [];
+    for (const id of ids) {
+      const key = a.id + ':' + id;
+      if (known && known(key)) { out.push({ id: key, cached: true }); continue; }
+      try {
+        const m = await api(a, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(id) + '?format=full');
+        const body = { html: '', text: '' }; collectParts(m.payload, body);
+        out.push({
+          id: key, subject: hdr(m, 'Subject'), from: hdr(m, 'From'), at: Number(m.internalDate) || 0,
+          html: body.html.slice(0, 400000), text: body.text.slice(0, 60000),
+          url: 'https://mail.google.com/mail/' + (a.email ? '?authuser=' + encodeURIComponent(a.email) : 'u/0/') + '#all/' + encodeURIComponent(m.threadId || id),
+        });
+      } catch (e) { if (isExpired(e)) throw e; }
+    }
+    return out;
+  });
+  return lists.flat();
+}
+function b64(s) {
+  try {
+    const bin = atob(String(s || '').replace(/-/g, '+').replace(/_/g, '/'));
+    return new TextDecoder('utf-8').decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch (e) { return ''; }
+}
+function collectParts(p, body) {
+  if (!p) return;
+  const t = String(p.mimeType || '').toLowerCase();
+  if (p.body?.data && t === 'text/html') body.html += b64(p.body.data);
+  else if (p.body?.data && t === 'text/plain') body.text += b64(p.body.data);
+  for (const c of p.parts || []) collectParts(c, body);
+}
