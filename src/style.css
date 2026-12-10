@@ -348,3 +348,9 @@ dialog.qadlg{width:min(640px,96vw);max-height:92vh}
 .diarysug .it{align-items:flex-start;padding:10px 0}
 .diarysug .it .tx{cursor:default}
 .diarysug .it .btn,.diarysug .it .x{margin-top:2px}
+/* to-dos grouped by when they're due; categories are a filter */
+.tcats{margin:0 0 14px}
+.tgroups{display:grid;gap:12px}
+.tgroup .sechead{margin-bottom:4px}
+.tgroup.overdue h3{color:var(--warn)}
+.ltag{display:inline-flex;align-items:center;font-size:11px;font-weight:500;color:var(--mute);background:var(--sunk);border-radius:5px;padding:0 6px}
