@@ -354,3 +354,4 @@ dialog.qadlg{width:min(640px,96vw);max-height:92vh}
 .tgroup .sechead{margin-bottom:4px}
 .tgroup.overdue h3{color:var(--warn)}
 .ltag{display:inline-flex;align-items:center;font-size:11px;font-weight:500;color:var(--mute);background:var(--sunk);border-radius:5px;padding:0 6px}
+.diarysug .sn a{color:inherit;text-decoration:underline;text-decoration-color:var(--line2)}

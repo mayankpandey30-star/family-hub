@@ -169,6 +169,7 @@ async function refreshGoogle() {
     await Promise.all([loadCalEvents(), loadMail(), loadAhead()]);
     S.g = { state: 'ok' }; render();
     setTimeout(askClaudeForSuggestions, 4000);
+    setTimeout(scanMailJobs, 9000);
     setTimeout(scanTrips, 1500); // at most every few hours for the whole family, and only new emails
     clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
   } catch (e) { gFail(e); } finally { gBusy = false; }
@@ -432,11 +433,17 @@ function diaryOcc() {
 }
 function suggestions() {
   const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, skip: r.done, items: S.todos });
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, mail: r.mail, skip: r.done, items: S.todos });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
   const td = ymd(new Date());
+  if (s.src === 'mail') {
+    const due = !s.date ? 'To-do' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date))) + (s.time ? ', ' + fmtT(s.time) : '');
+    const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
+    return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(due) + ' · from the email ' + from + '</span>' + (s.trip ? '<span class="who">' + tripTag(s) + '</span>' : '') + '</span>' +
+      '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
+  }
   const when = s.time ? 'Remind ' + (s.date === td ? 'today' : fmtD(s.date)) + ', ' + fmtT(s.time) : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date));
   const ev = s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
   return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(when) + ' · ' + esc(ev) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
@@ -445,7 +452,7 @@ function sugRow(s) {
 function sugPanel(list, { limit, more } = {}) {
   if (!list.length || S.mode === 'loading') return '';
   const shown = S.sugAll ? list : list.slice(0, limit || 6), rest = list.length - shown.length;
-  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
+  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary and email</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
     (rest > 0 ? '<button class="linkish" data-sugall="1">Show ' + rest + ' more</button>' : S.sugAll && list.length > (limit || 6) ? '<button class="linkish" data-sugall="1">Show fewer</button>' : '') + '</section>';
 }
 function markSuggestions(keys, on) {
@@ -486,6 +493,44 @@ async function askClaudeForSuggestions() {
     const ai = (r.ai || []).filter((a) => a.d > td && !by.has(a.k)).concat([...by].map(([k, s]) => ({ k, d: date[k], s })));
     put('events', { ...r, id: SUG_ID, type: 'suggester', title: 'Suggestions', ai: ai.slice(-300), asked: [...new Set([...(r.asked || []), ...(j.read || [])])].slice(-1000) });
   } catch (e) { /* try again later */ } finally { S.sgBusy = false; }
+}
+// New emails are read once by Claude for jobs to do (forms, assessments, payments, documents to keep, replies).
+// The shared record keeps the jobs found (mail), the emails already read (mailSeen) and when anyone last looked
+// (mailAt). At most every few hours per family; each batch of up to 15 emails is one AI read.
+const MAIL_JOBS_Q = 'newer_than:10d -category:promotions -category:social -category:forums -in:chats';
+const MAIL_JOBS_EVERY = 3 * 3600000;
+async function scanMailJobs() {
+  if (S.mode !== 'db' || S.sgAi === false || S.mjBusy || S.g.state !== 'ok' || !G.hasToken()) return;
+  const r0 = sugRec();
+  if (Date.now() - (r0.mailAt || 0) < MAIL_JOBS_EVERY || Date.now() - (r0.mailScanning || 0) < 300000) return;
+  S.mjBusy = true;
+  put('events', { ...r0, id: SUG_ID, type: 'suggester', title: 'Suggestions', mailScanning: Date.now() }); // tells other devices a check is under way
+  const read = [], found = [];
+  let stopped = false;
+  try {
+    const seen = new Set(r0.mailSeen || []);
+    const mail = (await G.bookingMail(MAIL_JOBS_Q, (k) => seen.has(k), 25)).filter((m) => !m.cached).sort((a, b) => a.at - b.at).slice(-30);
+    const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
+    const td = ymd(new Date()), up = trips().filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
+    for (let i = 0; i < mail.length; i += 15) {
+      const part = mail.slice(i, i + 15);
+      const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
+      if (!res.ok) { stopped = true; break; } // out of AI reads this month, or Claude unavailable: try again later
+      const j = await res.json().catch(() => ({}));
+      if (!j.enabled) { S.sgAi = false; stopped = true; break; }
+      read.push(...(j.read || []));
+      const info = Object.fromEntries(part.map((m) => [m.id, m]));
+      const by = new Map();
+      for (const x of j.jobs || []) { if (!by.has(x.email)) by.set(x.email, []); if (by.get(x.email).length < 3) by.get(x.email).push({ text: x.text, date: x.date, time: x.time, trip: x.trip }); }
+      for (const [k, list] of by) found.push({ k, d: info[k]?.at ? ymd(new Date(info[k].at)) : td, subj: String(info[k]?.subject || '').slice(0, 120), url: info[k]?.url || '', s: list });
+    }
+  } catch (e) { stopped = true; } finally {
+    const r = sugRec(), old = ymd(addDays(new Date(), -45)), gone = ymd(addDays(new Date(), -7));
+    // Keep jobs until their deadline is a week gone, or six weeks for jobs with no date.
+    const keep = (r.mail || []).filter((m) => (m.s || []).some((x) => (x.date ? x.date >= gone : m.d >= old)));
+    put('events', { ...r, id: SUG_ID, type: 'suggester', title: 'Suggestions', mail: [...keep, ...found].slice(-200), mailSeen: [...new Set([...(r.mailSeen || []), ...read])].slice(-1500), mailAt: stopped && !read.length ? Date.now() - MAIL_JOBS_EVERY + 3600000 : Date.now(), mailScanning: 0 }); // after a hiccup, try again in an hour
+    S.mjBusy = false;
+  }
 }
 
 /* ---------- trips: type trip, date..until shown as all-day on the calendar; packing items are to-dos with a trip id ---------- */
