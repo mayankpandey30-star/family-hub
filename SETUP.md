@@ -185,7 +185,7 @@ Only booking-looking emails without that hidden booking data are sent to Claude,
 The **+ Add anything** button at the top opens one box for everything that arrives in a message,
 an email or on paper. Paste the text, add a screenshot, photo, PDF or saved email (`.eml`), or tap
 **Speak** and say it. Claude suggests what to add: events, to-dos, groceries, reminders, trips,
-bookings for a trip you already have, recipes, dinners, school holidays and chores. Each suggestion
+bookings for a trip you already have, recipes, dinners and school holidays. Each suggestion
 shows as a card with **Add**, **Edit** and **Skip**; nothing is saved until someone taps.
 
 It needs the Claude key from step 5, plus a counter that caps how many times each family can use

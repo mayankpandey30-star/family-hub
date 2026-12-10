@@ -1,12 +1,12 @@
 // "Add anything": paste a message or email, add a screenshot, photo, PDF or email file, or speak, and Claude
 // suggests what to add (events, to-dos, groceries, reminders, trips, bookings, recipes, dinners, school
-// holidays, chores). Each suggestion is shown as a card: nothing is saved until someone taps Add, and Edit
+// holidays). Each suggestion is shown as a card: nothing is saved until someone taps Add, and Edit
 // opens the usual form first. The server side is api/ai/add.js; each read counts toward the family's
 // monthly cap. Android can share straight in when the app is installed (see public/sw.js).
 import { htmlToText } from './tripscan.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'Reminder', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school', chore: 'Chore' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'reminders', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', chore: 'chores' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'Reminder', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'reminders', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -105,7 +105,6 @@ export function setupQuickAdd(app) {
       }
       case 'recipe': return { c: 'events', obj: { id: uid(), type: 'recipe', title: it.title, ingredients: (it.ingredients || []).join('\n'), link: it.link, tags: '', notes: it.notes } };
       case 'meal': { const id = 'meal-' + it.date, was = S.events.find((e) => e.id === id); return { c: 'events', obj: { id, type: 'meal', date: it.date, recipe: it.recipe_id, title: it.recipe_id ? '' : it.title }, was }; }
-      case 'chore': return { c: 'events', obj: { id: uid(), type: 'chore', title: it.title, repeat: it.repeat, day: it.date ? parse(it.date).getDay() : 6, who, rotate: false, done: {}, rot: 0 } };
       case 'school_holiday': return { holiday: { name: it.title, start: it.date, end: it.end_date && it.end_date >= it.date ? it.end_date : it.date } };
     }
     return null;
@@ -120,8 +119,7 @@ export function setupQuickAdd(app) {
     if (it.kind === 'booking' && trip) bits.push('Adds to the ' + trip.title + ' trip');
     if (it.kind === 'recipe') bits.push((it.ingredients || []).length + ' ingredients');
     if (it.kind === 'meal') { bits.push(fmtD(it.date)); const was = S.events.find((e) => e.id === 'meal-' + it.date); if (was && app.mealName(was)) bits.push('replaces ' + app.mealName(was)); }
-    if (it.kind === 'chore') bits.push(it.repeat === 'weekly' && it.date ? 'every ' + parse(it.date).toLocaleDateString('en-GB', { weekday: 'long' }) : REPEAT_WORDS[it.repeat] || '');
-    if (it.kind !== 'school_holiday' && it.kind !== 'recipe' && it.kind !== 'booking') bits.push(names(it.who) || (it.kind === 'chore' ? 'anyone' : 'everyone'));
+    if (it.kind !== 'school_holiday' && it.kind !== 'recipe' && it.kind !== 'booking') bits.push(names(it.who) || 'everyone');
     if (it.notes && it.kind !== 'trip' && it.kind !== 'booking') bits.push(it.notes);
     return bits.filter(Boolean).join(' · ');
   }
