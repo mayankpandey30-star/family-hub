@@ -322,24 +322,33 @@ function vWeek() {
   const end = addDays(start, 6);
   return '<div class="sechead"><h2>' + MON[start.getMonth()] + ' ' + start.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-wk="-1">← Prev</button><button class="btn small ghost" data-wk="0">This week</button><button class="btn small ghost" data-wk="1">Next →</button><button class="btn small" data-new="events" data-date="' + ymd(S.weekOff ? start : base) + '">+ Event</button></div></div>' + calNote() + '<div class="week">' + cols + '</div>';
 }
-// Shows only one trip's to-dos when a trip is picked (S.tripFilter).
-S.tripFilter = '';
-function tripFilterBar(items) {
-  const ids = [...new Set(items.map((x) => x.trip).filter((id) => tripById(id)))];
-  if (!ids.length && !S.tripFilter) return '';
-  const ts = trips().filter((t) => ids.includes(t.id) || t.id === S.tripFilter);
-  return '<div class="tfilter"><label for="tripfilter">Show</label><select id="tripfilter" data-tripfilter="1"><option value="">Everything</option>' + ts.map((t) => '<option value="' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip only</option>').join('') + '</select></div>';
-}
+// The To-dos tab can be narrowed to one category: a list name (Home, Groceries…) or 'trip:<id>'.
+S.todoCat = '';
+const todoCatOf = (t) => (t.trip ? 'trip:' + t.trip : t.list || 'Home');
 const upcomingTrips = () => { const td = ymd(new Date()); return trips().filter((t) => tripEnd(t) >= td); };
 function vTodos() {
-  const plain = S.todos.filter((t) => !t.trip);
-  const lists = [...new Set([...LISTS, ...plain.map((t) => t.list || 'Home')])];
-  const sel = S.who === 'all' ? 'all' : S.who;
-  const tripsWith = trips().filter((t) => tripTodos(t).length && (!S.tripFilter || S.tripFilter === t.id));
-  const panel = (key, title, sub, it) => { const dn = it.filter((t) => t.done).length; it.sort((a, b) => (a.done - b.done) || todoSort(a, b)); return '<section class="panel"><div class="sechead"><h3>' + title + ' <span class="meta">' + (it.length - dn) + ' left</span></h3>' + (dn ? '<button class="btn small ghost" data-clear="' + esc(key) + '">Clear done</button>' : '') + '</div>' + sub + (it.length ? '<ul class="items">' + it.map((x) => todoItem(x, key.startsWith('trip:'))).join('') + '</ul>' : '<p class="empty">Empty.</p>') + '</section>'; };
-  return '<div class="sechead"><h2>To-do lists</h2>' + tripFilterBar(S.todos.filter((t) => !isPack(t))) + '</div><form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="List">' + lists.map((l) => '<option>' + esc(l) + '</option>').join('') + upcomingTrips().map((t) => '<option value="trip:' + esc(t.id) + '"' + (S.tripFilter === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' + sugPanel(sugFor(null), { limit: 6 }) +
-    '<div class="lists">' + (S.tripFilter ? '' : lists.map((l) => panel(l, esc(l), '', plain.filter((t) => (t.list || 'Home') === l && forWho(t)))).join('')) +
-    tripsWith.map((t) => panel('trip:' + t.id, esc(t.title) + ' trip', '<p class="note" style="margin:-4px 0 6px">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · <a href="#trips">Trip plan</a></p>', tripTodos(t).filter(forWho))).join('') + '</div>';
+  const all = S.todos.filter((t) => !isPack(t) && (!t.trip || tripById(t.trip)));
+  const lists = [...new Set([...LISTS, ...all.filter((t) => !t.trip).map((t) => t.list || 'Home')])];
+  const tripCats = trips().filter((t) => all.some((x) => x.trip === t.id) || S.todoCat === 'trip:' + t.id);
+  if (S.todoCat && !lists.includes(S.todoCat) && !tripCats.some((t) => 'trip:' + t.id === S.todoCat)) S.todoCat = '';
+  const cat = S.todoCat, sel = S.who === 'all' ? 'all' : S.who;
+  const shown = all.filter((t) => forWho(t) && (!cat || todoCatOf(t) === cat));
+  const now = new Date(), td = ymd(now), tm = ymd(addDays(now, 1)), sun = ymd(addDays(mondayOf(now), 6));
+  const groups = [['Overdue', (t) => t.due && t.due < td], ['Today', (t) => t.due === td], ['Tomorrow', (t) => t.due === tm], ['Later this week', (t) => t.due > tm && t.due <= sun], ['Later', (t) => t.due > sun], ['No date', (t) => !t.due]];
+  const open = shown.filter((t) => !t.done).sort(todoSort), done = shown.filter((t) => t.done);
+  const tagCat = (t) => (cat || t.trip ? '' : '<span class="ltag">' + esc(t.list || 'Home') + '</span>');
+  const row = (t) => todoItem(t, !!cat).replace('<span class="who">', '<span class="who">' + tagCat(t));
+  const sec = (title, it, extra) => '<section class="panel tgroup' + (title === 'Overdue' ? ' overdue' : '') + '"><div class="sechead"><h3>' + title + ' <span class="meta">' + it.length + '</span></h3>' + (extra || '') + '</div><ul class="items">' + it.map(row).join('') + '</ul></section>';
+  const body = groups.map(([title, f]) => { const it = open.filter(f); return it.length ? sec(title, it) : ''; }).join('') +
+    (done.length ? sec('Done', done, '<button class="btn small ghost" data-clear="done">Clear done</button>') : '');
+  const chip = (v, label) => '<button class="chip" data-tcat="' + esc(v) + '" aria-pressed="' + (cat === v) + '">' + label + '</button>';
+  const catBar = '<div class="chips tcats">' + chip('', 'All') + lists.map((l) => chip(l, esc(l))).join('') + tripCats.map((t) => chip('trip:' + t.id, esc(t.title) + ' trip')).join('') + '</div>';
+  const curTrip = cat.startsWith('trip:') ? tripById(cat.slice(5)) : null;
+  return '<div class="sechead"><h2>To-dos</h2></div>' + catBar +
+    '<form class="add" id="addTodo"><input name="text" placeholder="Add a to-do or grocery item…" required aria-label="To-do"><select name="list" aria-label="Category">' + lists.map((l) => '<option' + (cat === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + upcomingTrips().concat(curTrip && !upcomingTrips().includes(curTrip) ? [curTrip] : []).map((t) => '<option value="trip:' + esc(t.id) + '"' + (cat === 'trip:' + t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
+    (cat ? '' : sugPanel(sugFor(null), { limit: 6 })) +
+    (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
+    '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>';
 }
 function vFamily() {
   return '<div class="sechead"><h2>Your family</h2></div><p class="note">Change the names and pick a colour for each person, then press Save. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
@@ -773,7 +782,7 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
@@ -798,6 +807,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.mwk) { const v = +t.dataset.mwk; mealOff = v === 0 ? 0 : mealOff + v; render(); return; }
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
+  if (t.dataset.tcat !== undefined) { S.todoCat = t.dataset.tcat; render(); return; }
   if (t.dataset.tfscan) { scanTrips(true); return; }
   if (t.dataset.sugadd) { addSuggestion(t.dataset.sugadd); return; }
   if (t.dataset.sugno) { dismissSuggestion(t.dataset.sugno); return; }
@@ -805,13 +815,12 @@ document.addEventListener('click', (e) => {
   if (t.dataset.tjob) { const tr = tripById(t.dataset.tjob); if (!tr) return; let due = ymd(addDays(parse(tr.date), -(+t.dataset.days || 0))); if (due < ymd(new Date())) due = ymd(new Date()); put('todos', { id: uid(), trip: tr.id, text: t.dataset.text, list: 'Trip', who: [], due, done: false, created: Date.now() }); return; }
   if (t.dataset.newtrip) { const td = ymd(new Date()); openDlg('events', { id: uid(), type: 'trip', title: '', date: td, until: td, who: [], bookings: '', notes: '', repeat: 'daily' }, true); return; }
   if (t.dataset.delbreak) { const all = termsRec()?.breaks || []; const gone = all.find((b) => b.start + '|' + (b.name || '') === t.dataset.delbreak); if (!gone) return; saveBreaks(all.filter((b) => b !== gone)); toast('Removed “' + (gone.name || 'holiday') + '”', () => saveBreaks([...(termsRec()?.breaks || []), gone])); return; }
-  if (t.dataset.clear) { const l = t.dataset.clear; const gone = S.todos.filter((x) => (l.startsWith('trip:') ? x.trip === l.slice(5) && !isPack(x) : !x.trip && (x.list || 'Home') === l) && x.done && forWho(x)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
+  if (t.dataset.clear) { const gone = S.todos.filter((x) => !isPack(x) && x.done && forWho(x) && (!S.todoCat || todoCatOf(x) === S.todoCat)); gone.forEach((x) => del('todos', x.id)); toast('Cleared ' + gone.length + ' done', () => gone.forEach((x) => put('todos', x))); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li[data-edit],li[data-gev]')) e.target.click(); });
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
-  if (t.dataset.tripfilter) { S.tripFilter = t.value; t.blur(); render(); return; }
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
   if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
