@@ -5,6 +5,7 @@ import { setupQuickAdd } from './quickadd.js';
 import * as SG from './suggest.js';
 import * as V from './vault.js';
 import * as H from './home.js';
+import * as N from './notes.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 const LISTS = ['Home', 'Groceries', 'School', 'Errands'];
@@ -113,7 +114,11 @@ async function saveMembers(m) {
   if (S.mode === 'db') { try { await store.saveHouseholdMembers(S.hh.id, m); } catch (e) { toast('Couldn’t save the family names.'); return; } } else saveLocal();
   toast('Family saved');
 }
-let tt; function toast(msg, undo) { $('toastMsg').textContent = msg; const u = $('toastUndo'); u.hidden = !undo; u.onclick = () => { undo && undo(); $('toast').hidden = true; }; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => ($('toast').hidden = true), 5000); }
+let tt; function toast(msg, undo, extra) {
+  $('toastMsg').textContent = msg; const u = $('toastUndo'); u.hidden = !undo; u.onclick = () => { undo && undo(); $('toast').hidden = true; };
+  const w = $('toastWhy'); w.hidden = !extra; if (extra) { w.textContent = extra.label; w.onclick = () => { $('toast').hidden = true; extra.fn(); }; }
+  $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => ($('toast').hidden = true), extra ? 8000 : 5000);
+}
 
 /* ---------- Google (read only): the family's shared accounts plus this person's own ---------- */
 // g.state: off (not set up) | idle (not connected) | loading | ok | expired | err
@@ -435,8 +440,9 @@ function diaryOcc() {
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 function suggestions() {
-  const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: vaultItems(), names: memNames }) });
+  const r = sugRec(), q = quiet();
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: loudVault(), names: memNames }) })
+    .filter((s) => !N.isQuiet(s, q)); // the family's notes come first
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
@@ -471,8 +477,16 @@ function addSuggestion(key) {
   toast('Added “' + s.text + '”');
 }
 function dismissSuggestion(key) {
+  const s = findSuggestion(key);
   markSuggestions([key], true);
-  toast('Won’t suggest that again', () => markSuggestions([key], false));
+  toast('Won’t suggest that again', () => markSuggestions([key], false), s ? { label: 'Tell it why', fn: () => whyNote(key, s) } : null);
+}
+// What was dismissed, for "Tell it why": a suggested to-do, or a card on Home.
+function findSuggestion(key) {
+  const s = suggestions().find((x) => x.key === key); if (s) return { text: s.text, why: s.why, who: s.who || [] };
+  const ctx = homeCtx(), h = H.lookAhead(ctx).find((x) => x.key === key); if (h) return { text: h.title, why: h.title, who: [] };
+  const c = H.findClashes(ctx).find((x) => x.key === key); if (c) return { text: 'Who’s with ' + c.kidNames.join(' and ') + ' for ' + c.e.title, why: c.e.title, who: [] };
+  return null;
 }
 // Unusual one-off events (no built-in rule fits) go to Claude, a batch at a time, each event only once.
 async function askClaudeForSuggestions() {
@@ -485,7 +499,7 @@ async function askClaudeForSuggestions() {
   put('events', { ...r0, id: SUG_ID, type: 'suggester', title: 'Suggestions', asking: Date.now() });
   try {
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ events, today: ymd(new Date()) }) });
+    const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ events, today: ymd(new Date()), notes: notesForAI() }) });
     if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the built-in rules carry on
     const j = await res.json().catch(() => ({}));
     if (!j.enabled) { S.sgAi = false; return; }
@@ -517,7 +531,7 @@ async function scanMailJobs() {
     const td = ymd(new Date()), up = trips().filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
     for (let i = 0; i < mail.length; i += 15) {
       const part = mail.slice(i, i + 15);
-      const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
+      const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, notes: notesForAI(), emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
       if (!res.ok) { stopped = true; break; } // out of AI reads this month, or Claude unavailable: try again later
       const j = await res.json().catch(() => ({}));
       if (!j.enabled) { S.sgAi = false; stopped = true; break; }
@@ -818,7 +832,7 @@ async function saveTown(name) {
 const homeCtx = () => ({
   members: S.members, mem, whoArr, eventsOn, breakOn, breaks, hasTerms: breaks().length > 0, trips, tripEnd, tripOn, mealOn, mealName,
   usesMeals: S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
-  vaultAhead: () => vaultItems().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
+  vaultAhead: () => loudVault().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
 });
 const WXI = {
@@ -902,7 +916,7 @@ async function maybeBrief(me, f) {
   put('events', { ...r0, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', asking: { ...(r0.asking || {}), [me.id]: Date.now() } });
   try {
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), facts: f.lines }) });
+    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), facts: f.lines, notes: notesForAI() }) });
     if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the plain briefing stays
     const j = await res.json().catch(() => ({}));
     if (!j.enabled) { S.briefAi = false; return; }
@@ -919,7 +933,7 @@ function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const clashes = H.findClashes(ctx), look = H.lookAhead(ctx);
+  const q = quiet(), clashes = H.findClashes(ctx), look = H.lookAhead(ctx).filter((x) => !N.isQuiet(x, q)).concat(staleLook()).slice(0, 6);
   const due = S.todos.filter((t) => !isPack(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
   const f = briefFacts(me, clashes, due, sugs, look);
@@ -948,7 +962,7 @@ function homeTownSettings() {
   return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : 'Used for the weather and what to wear on Home. ') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
 }
 
-const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, vault: vVault, family: vFamily, board: vBoard };
+const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, vault: vVault, notes: vNotes, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -960,9 +974,9 @@ function render() {
   if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
   renderChips();
   for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  $('moreBtn').setAttribute('aria-current', ['week', 'school', 'meals', 'vault', 'family'].includes(S.view) ? 'page' : 'false');
+  $('moreBtn').setAttribute('aria-current', ['week', 'school', 'meals', 'vault', 'notes', 'family'].includes(S.view) ? 'page' : 'false');
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addNote,#addTodo,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
   $('view').innerHTML = VIEWS[S.view]();
@@ -971,9 +985,10 @@ function render() {
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
-  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? 'Vault date' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'note' ? 'note' : o.type === 'vault' ? 'Vault date' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? 'dinner' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
-  if (o.type === 'vault') h += vaultForm(o, picks);
+  if (o.type === 'note') h = noteForm(o, picks, isNew);
+  else if (o.type === 'vault') h += vaultForm(o, picks);
   else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'recipe') h += '<label for="f_t">Name</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_i">Ingredients (one per line)</label><textarea id="f_i" name="ingredients" rows="7">' + esc(o.ingredients) + '</textarea><label for="f_k">Link (optional)</label><input id="f_k" name="link" type="url" value="' + esc(o.link) + '" placeholder="https://"><label for="f_g">Tags (optional, comma separated)</label><input id="f_g" name="tags" value="' + esc(o.tags) + '" placeholder="Quick, Vegetarian"><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="Takeaway, leftovers, eating out…"><p class="note">Leave both empty to clear this day.</p>';
@@ -993,6 +1008,7 @@ df.addEventListener('submit', (e) => {
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
   if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
   if (o.type === 'vault') { o.every = +o.every || 0; o.lead = +o.lead || 0; o.noYear = V.isCelebration(o) && fd.has('noYear'); }
+  if (o.type === 'note') { cleanNote(o, fd); if (!o.text) { dlg.close(); cur = null; return; } }
   if (o.type === 'meal' && o.recipe) o.title = '';
   if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   const after = cur.after; put(cur.c, o); dlg.close(); cur = null; if (after) after(o);
@@ -1031,6 +1047,7 @@ function vDetail(v, st) {
   return what + fmtDL(st.next, true) + (st.state === 'later' || st.state === 'soon' ? ' · ' + ({ Compare: 'shop around', Send: 'send it', Card: 'card' }[c.todo('x').split(' ')[0]] || c.todo('x').split(' ')[0].toLowerCase()) + ' from ' + fmtDL(st.act, parse(st.act).getFullYear() !== new Date().getFullYear()) : '') + (every ? ' · ' + lab : '');
 }
 function vRow(v, st, compact) {
+  if (quiet().vault.has(v.id)) return '<li class="it vrow quiet" data-edit="events" data-id="' + esc(v.id) + '" tabindex="0"><span class="vdot" style="--c:' + esc(firstColor(v)) + '"></span><span class="tx">' + esc(vName(v)) + '<span class="sn">' + esc(vDetail(v, st)) + '</span>' + (compact ? '' : '<span class="who">' + whoTags(v) + '</span>') + '</span><a class="vflag qn" href="#notes" title="A note says this doesn’t need reminders">Quiet</a></li>';
   const c = V.catOf(v), flag = st.state === 'expired' ? '<span class="vflag late">' + (c.deadline ? 'Missed' : 'Expired') + '</span>' : st.state === 'act' && !V.isCelebration(v) ? '<span class="vflag">' + vNow(c) + '</span>' : '';
   return '<li class="it vrow" data-edit="events" data-id="' + esc(v.id) + '" tabindex="0"><span class="vdot" style="--c:' + esc(firstColor(v)) + '"></span><span class="tx">' + esc(vName(v)) +
     '<span class="sn">' + esc(vDetail(v, st)) + '</span>' + (compact ? '' : '<span class="who">' + whoTags(v) + (S.vaultBy === 'person' ? '<span class="ltag">' + esc(c.group) + '</span>' : '') + '</span>') + '</span>' +
@@ -1040,7 +1057,7 @@ const vSort = (a, b) => (a.st.next || '9').localeCompare(b.st.next || '9');
 // What needs doing or is coming up soon: expired first, then by date.
 function vaultSoon(limitDays) {
   const today = todayStart();
-  return vaultItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) }))
+  return loudVault().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) }))
     .filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= limitDays).sort(vSort);
 }
 function vaultSoonPanel() {
@@ -1058,7 +1075,7 @@ function vVault() {
   const ideas = VQUICK.filter((id) => !used.has(id) || id === 'birthday');
   const quick = (lead) => '<div class="vquick">' + (lead ? '<span class="meta">' + lead + '</span>' : '') + ideas.map((id) => '<button class="chip" data-vnew="' + id + '">+ ' + esc(V.VCAT[id].label) + '</button>').join('') + '</div>';
   if (!all.length) return head + '<div class="panel"><p class="empty">' + (vaultItems().length ? 'Nothing here for ' + esc(mem(S.who)?.name || 'this person') + ' yet.' : 'Nothing in the Vault yet. Start with the dates that would hurt to miss.') + '</p>' + quick('') + '</div>';
-  const soon = all.filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= 30);
+  const qv = quiet().vault, soon = all.filter(({ v, st }) => !qv.has(v.id) && (st.state === 'expired' || st.state === 'act' || st.days <= 30));
   let h = head + (soon.length ? '<section class="panel sec vault vsoon"><div class="sechead"><h3>Needs attention or coming up</h3><span class="meta">' + soon.length + '</span></div><ul class="items">' + soon.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>' : '');
   let groups;
   if (by === 'person') {
@@ -1091,10 +1108,126 @@ function newVault(cat) {
   openDlg('events', { id: uid(), type: 'vault', cat: c.id, title: '', date: '', who: S.who === 'all' ? [] : [S.who], every: c.every, lead: c.lead, noYear: false, notes: '' }, true);
 }
 
+/* ---------- Notes: what the assistant should know about the family (see notes.js) ---------- */
+// Notes are items records (kind events, type note). Active notes switch off built-in suggestions they
+// cover, and every AI read that already happens gets them as context, so they cost no extra reads.
+S.notesPast = false;
+const notes = () => S.events.filter((e) => e.type === 'note');
+const tripEndOf = (id) => { const t = tripById(id); return t ? tripEnd(t) : ''; };
+const quiet = () => N.quietSets(notes(), ymd(new Date()), tripEndOf);
+const loudVault = () => { const q = quiet(); return vaultItems().filter((v) => !q.vault.has(v.id)); };
+const vaultById = (id) => vaultItems().find((v) => v.id === id);
+const notesForAI = () => N.forAI(notes(), new Date(), { names: memNames, tripTitle: (id) => tripById(id)?.title || '', vaultName: (id) => (vaultById(id) ? vName(vaultById(id)) : ''), tripEndOf });
+const noteWhen = (n) => N.windowText(n, new Date(), (id) => tripById(id)?.title || '');
+// A trip the note's words point at ("during the Lisbon trip"), when it says nothing else about time.
+function tripIn(text) {
+  const t = N.norm(text); if (!/\b(trip|holiday|away|during|while)\b/.test(t)) return '';
+  const td = ymd(new Date()); return trips().find((x) => tripEnd(x) >= td && N.norm(x.title).length >= 3 && t.includes(N.norm(x.title)))?.id || '';
+}
+// Vault items a note seems to be about, by the kind of date ("passport") or the item's own name.
+function vaultIn(n) {
+  const t = ' ' + N.norm(n.text) + ' ';
+  return vaultItems().filter((v) => {
+    if (whoArr(n).length && whoArr(v).length && !whoArr(v).some((id) => whoArr(n).includes(id))) return false;
+    const words = N.norm(V.catOf(v).label + ' ' + (v.title || '')).split(' ').filter((w) => w.length >= 3 && !NSTOP.has(w));
+    return words.some((w) => t.includes(' ' + w));
+  });
+}
+const NSTOP = new Set(['the', 'and', 'for', 'car', 'home', 'test', 'service', 'check', 'health', 'card', 'something', 'else', 'our', 'date', 'cover', 'eye', 'ghic', 'ehic']);
+function noteFrom(text, who) {
+  const w = N.readWhen(text, todayStart(), breaks()) || {};
+  if (!who.length) { const t = ' ' + N.norm(text) + ' '; who = S.members.filter((m) => N.norm(m.name) && t.includes(' ' + N.norm(m.name) + ' ')).map((m) => m.id); } // "Jo is away…" is about Jo
+  return { id: uid(), type: 'note', text, who, from: w.from || '', until: w.until || '', trip: w.until || w.from ? '' : tripIn(text), about: '', quiet: false, mute: '', created: Date.now(), checked: Date.now() };
+}
+function hintText(text) {
+  const w = N.readWhen(text, todayStart(), breaks());
+  if (w) return 'Applies ' + noteWhen(w).replace(/^(\w)/, (c) => c.toLowerCase()).replace(/^ongoing$/, 'from now on') + ', from “' + w.said + '”';
+  if (/\b(this|next) term\b/i.test(text) && !breaks().length) return 'Add the school holidays on the School tab, so it knows when this term ends.';
+  const tr = tripIn(text); if (tr) return 'Applies until the end of the ' + tripById(tr).title + ' trip';
+  return text.trim() ? 'Applies from now on. Add “until March” or “this term” if it won’t always be true.' : '';
+}
+function noteHint(ta) { const h = ta && ta.closest('form')?.querySelector('.nhint'); if (h) h.textContent = hintText(ta.value); }
+// "Still true?": ongoing notes nobody has confirmed for a few months. One at a time on Home.
+const staleNotes = () => notes().filter((n) => N.isStale(n, Date.now()));
+function staleLook() {
+  const done = new Set(sugRec().done || []), n = staleNotes().find((x) => !done.has('home:note:' + x.id + ':' + (x.checked || x.created)));
+  if (!n) return [];
+  return [{ key: 'home:note:' + n.id + ':' + (n.checked || n.created), when: 'Still true?', sort: '', title: n.text.length > 70 ? n.text.slice(0, 69).trimEnd() + '…' : n.text, sub: 'A note from ' + fmtDL(ymd(new Date(n.checked || n.created)), true) + '. Check it in Notes so the assistant isn’t misled.', href: '#notes' }];
+}
+function noteRow(n, st, grouped) {
+  const v = n.about && vaultById(n.about), bits = [noteWhen(n)];
+  if (v) bits.push((n.quiet ? 'No reminders about ' : 'About ') + vName(v));
+  if (n.mute && n.muteLabel) bits.push('Stops “' + n.muteLabel + '”');
+  return '<li class="it nrow' + (st === 'past' ? ' past' : '') + '" data-edit="events" data-id="' + esc(n.id) + '" tabindex="0"><span class="tx">' + esc(n.text) + '<span class="sn">' + esc(bits.join(' · ')) + '</span></span>' +
+    (whoArr(n).length && !grouped ? '<span class="who">' + whoTags(n) + '</span>' : '') + '</li>';
+}
+const NIDEAS = [['Passports and visas', 'Which passport each person travels on, and where visas are'], ['Food and allergies', 'Allergies, diets and what the children won’t eat'], ['Who does what', 'Usual pick-ups, drop-offs and jobs'], ['Work patterns', 'Office days, shifts and days off'], ['Health', 'Medicines, conditions and regular appointments'], ['Preferences', 'How you like reminders and plans']];
+function vNotes() {
+  const td = todayStart(), all = notes().filter(forWho).sort((a, b) => (b.created || 0) - (a.created || 0));
+  const by = { now: [], later: [], past: [] }; for (const n of all) by[N.state(n, td, tripEndOf)].push(n);
+  const stale = by.now.filter((n) => N.isStale(n, Date.now()));
+  let h = '<div class="sechead"><h2>Notes</h2><button class="btn" data-nnew="">+ Note</button></div>' +
+    '<p class="note">What the assistant should know about your family. It reads these before every briefing and suggestion, and stops suggesting things a note says aren’t needed. Write them as you’d tell a friend. If something won’t always be true, say so, like “until March” or “this term”.</p>' +
+    '<form id="addNote" class="panel sec addnote" autocomplete="off"><textarea name="text" rows="2" aria-label="New note" placeholder="For example: we have two passports each and always travel on the British ones"></textarea><p class="note nhint" aria-live="polite"></p>' +
+    '<div class="nact"><select name="who" aria-label="Who it’s about"><option value="">Whole family</option>' + S.members.map((m) => '<option value="' + esc(m.id) + '"' + (S.who === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('') + '</select><button class="btn">Add note</button></div></form>';
+  if (stale.length) h += '<section class="panel sec nstale"><div class="sechead"><h3>Still true?</h3><span class="meta">' + stale.length + '</span></div><p class="note">These haven’t been checked for a few months.</p><ul class="items">' +
+    stale.map((n) => '<li class="it"><span class="tx">' + esc(n.text) + '<span class="sn">' + esc(whoArr(n).length ? memNames(whoArr(n)) : 'Whole family') + '</span></span><button class="btn small" data-nyes="' + esc(n.id) + '">Yes</button><button class="btn small ghost" data-edit="events" data-id="' + esc(n.id) + '">Change</button></li>').join('') + '</ul></section>';
+  if (!all.length) return h + '<div class="panel"><p class="empty">No notes yet. Some things worth telling it:</p><div class="vquick">' + NIDEAS.map(([a, b]) => '<button class="chip" data-nnew="' + esc(a) + ': " title="' + esc(b) + '">+ ' + esc(a) + '</button>').join('') + '</div></div>';
+  const groups = [['Whole family', by.now.filter((n) => !whoArr(n).length), 'var(--fam)'], ...S.members.map((m) => [m.name, by.now.filter((n) => whoArr(n).includes(m.id)), m.color])].filter(([, l]) => l.length);
+  h += '<div class="lists ngroups">' + groups.map(([g, l, col]) => '<section class="panel"><div class="sechead"><h3><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(g) + ' <span class="meta">' + l.length + '</span></h3></div><ul class="items">' + l.map((n) => noteRow(n, '', true)).join('') + '</ul></section>').join('') + '</div>';
+  if (by.later.length) h += '<section class="panel sec"><div class="sechead"><h3>Starting later</h3><span class="meta">' + by.later.length + '</span></div><ul class="items">' + by.later.map((n) => noteRow(n)).join('') + '</ul></section>';
+  if (by.past.length) h += '<button class="linkish" data-npast="1">' + (S.notesPast ? 'Hide' : 'Show') + ' ' + by.past.length + ' that no longer apply</button>' + (S.notesPast ? '<section class="panel sec"><ul class="items">' + by.past.map((n) => noteRow(n, 'past')).join('') + '</ul></section>' : '');
+  return h;
+}
+function noteForm(o, picks, isNew) {
+  const td = ymd(new Date()), ts = trips().filter((t) => tripEnd(t) >= td || t.id === o.trip), vs = vaultItems().slice().sort((a, b) => vName(a).localeCompare(vName(b)));
+  return '<h2>' + (o.dismissed ? 'Why wasn’t it needed?' : isNew ? 'New note' : 'Edit note') + '</h2>' +
+    (o.dismissed ? '<p class="note">You dismissed “' + esc(o.dismissed) + '”. Tell the assistant why and it will remember, for this and anything like it.</p>' : '') +
+    '<label for="f_t">What should the assistant know?</label><textarea id="f_t" name="text" rows="3" required data-nhint="1" placeholder="' + (o.dismissed ? 'For example: I travel on my other passport, so this one doesn’t need renewing' : 'For example: Grandma does the school pick-up on Wednesdays') + '">' + esc(o.text) + '</textarea><p class="note nhint" aria-live="polite">' + esc(o.text ? hintText(o.text).replace(/^Applies from now on\..*/, '') : '') + '</p>' +
+    picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if it’s about the whole family.') +
+    '<div class="row2"><div><label for="f_nf">From (optional)</label><input type="date" id="f_nf" name="from" value="' + esc(o.from) + '" data-auto="' + (o.from ? 0 : 1) + '"></div><div><label for="f_nu">Until (optional)</label><input type="date" id="f_nu" name="until" value="' + esc(o.until) + '" data-auto="' + (o.until ? 0 : 1) + '"></div></div>' +
+    (ts.length ? '<label for="f_trip">Or until the end of a trip</label><select id="f_trip" name="ntrip"><option value="">No</option>' + ts.map((t) => '<option value="' + esc(t.id) + '"' + (o.trip === t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select>' : '') +
+    (vs.length ? '<label for="f_ab">Is it about something in the Vault?</label><select id="f_ab" name="about"><option value="">No</option>' + vs.map((v) => '<option value="' + esc(v.id) + '"' + (o.about === v.id ? ' selected' : '') + '>' + esc(vName(v)) + '</option>').join('') + '</select>' +
+      '<label class="chk"><input type="checkbox" name="quiet"' + (o.quiet ? ' checked' : '') + '>No reminders or suggestions about it while this note applies</label>' : '') +
+    (o.mute ? '<label class="chk"><input type="checkbox" name="keepmute" checked>Stop suggesting “' + esc(o.muteLabel || 'this') + '”' + (o.mute.startsWith('rule:') ? ' and the same for that event' : '') + '</label>' : '') +
+    '<p class="note">The assistant only uses notes that still apply, and stops when one runs out.</p>';
+}
+function cleanNote(o, fd) {
+  o.text = String(fd.get('text') || '').trim().slice(0, 600);
+  o.trip = String(fd.get('ntrip') || ''); delete o.ntrip;
+  if (o.trip) { o.from = ''; o.until = ''; }
+  if (o.from && o.until && o.until < o.from) o.until = o.from;
+  o.about = String(fd.get('about') || ''); o.quiet = !!o.about && fd.has('quiet');
+  if (o.mute && !fd.has('keepmute')) { o.mute = ''; o.muteLabel = ''; } delete o.keepmute;
+  delete o.dismissed; o.checked = Date.now(); if (!o.created) o.created = Date.now();
+}
+function newNote(start) {
+  openDlg('events', { id: uid(), type: 'note', text: start || '', who: S.who === 'all' ? [] : [S.who], from: '', until: '', trip: '', about: '', quiet: false, mute: '' }, true);
+}
+// "Tell it why" after dismissing a suggestion: a note that remembers the reason, and stops the same
+// built-in suggestion while it applies.
+function whyNote(key, s) {
+  const d = N.fromDismissal(key, s.why);
+  openDlg('events', { id: uid(), type: 'note', text: '', who: s.who || [], from: '', until: '', trip: '', about: d.about && vaultById(d.about) ? d.about : '', quiet: !!d.about, mute: d.mute, muteLabel: d.mute ? s.text : '', dismissed: s.text }, true,
+    { after: (n) => toast('Noted. The assistant will remember that.') });
+}
+// Live "Applies until …" under the note box, and the date boxes filled in from the words.
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.matches('#addNote textarea')) { noteHint(t); return; }
+  if (t.matches('#f_nf,#f_nu')) { t.dataset.auto = '0'; return; }
+  if (t.matches('textarea[data-nhint]')) {
+    noteHint(t); const w = N.readWhen(t.value, todayStart(), breaks()) || {};
+    for (const [id, v] of [['f_nf', w.from], ['f_nu', w.until]]) { const el = $(id); if (el && el.dataset.auto === '1') el.value = v || ''; }
+    const tr = $('f_trip'), tid = !w.from && !w.until ? tripIn(t.value) : ''; if (tr && tr.dataset.auto !== '0' && (tid || tr.dataset.set)) { tr.value = tid; tr.dataset.set = tid ? '1' : ''; }
+  }
+  if (t.id === 'f_trip') t.dataset.auto = '0';
+});
+
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown]'); if (!t) return;
+  const t = e.target.closest('[data-nnew],[data-nyes],[data-npast],[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown]'); if (!t) return;
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
@@ -1126,6 +1259,9 @@ document.addEventListener('click', (e) => {
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
   if (t.dataset.tcat !== undefined) { S.todoCat = t.dataset.tcat; render(); return; }
   if (t.dataset.vnew !== undefined) { newVault(t.dataset.vnew); return; }
+  if (t.dataset.nnew !== undefined) { newNote(t.dataset.nnew); return; }
+  if (t.dataset.nyes) { const n = S.events.find((x) => x.id === t.dataset.nyes); if (n) { put('events', { ...n, checked: Date.now() }); toast('Thanks. It’ll ask again in a few months.'); } return; }
+  if (t.dataset.npast !== undefined) { S.notesPast = !S.notesPast; render(); return; }
   if (t.dataset.vby) { S.vaultBy = t.dataset.vby; try { localStorage.setItem('fh-vaultby', S.vaultBy); } catch (x) {} render(); return; }
   if (t.dataset.tfscan) { scanTrips(true); return; }
   if (t.dataset.sugadd) { addSuggestion(t.dataset.sugadd); return; }
@@ -1180,6 +1316,8 @@ document.addEventListener('submit', (e) => {
     document.activeElement.blur(); render(); $('view').querySelector('.addtt[data-trip="' + tid + '"] [name=text]')?.focus(); return;
   }
   if (f.classList.contains('addpack')) { const w = String(fd.get('who') || ''); put('todos', { id: uid(), trip: f.dataset.trip, text: String(fd.get('text') || '').trim(), list: 'Packing', who: w ? [w] : [], due: '', done: false, created: Date.now() }); const tid = f.dataset.trip; document.activeElement.blur(); render(); const nf = $('view').querySelector('.addpack[data-trip="' + tid + '"]'); if (nf) { nf.querySelector('[name=who]').value = w; nf.querySelector('[name=text]').focus(); } return; }
+  if (f.id === 'addNote') { const text = String(fd.get('text') || '').trim(); if (!text) return; const w = String(fd.get('who') || ''); const n = noteFrom(text, w ? [w] : []); put('events', n); f.reset(); noteHint(f.querySelector('textarea')); document.activeElement.blur();
+    const vs = vaultIn(n); toast('Noted. The assistant will use it from now on.', null, vs.length ? { label: 'Link to Vault', fn: () => openDlg('events', { ...n, about: vs[0].id, quiet: true }, false) } : null); return; }
   if (f.id === 'addBreak') { const st = String(fd.get('start') || ''), en0 = String(fd.get('end') || ''); const en = en0 && en0 >= st ? en0 : st; saveBreaks([...(termsRec()?.breaks || []), { name: String(fd.get('name') || '').trim(), start: st, end: en }]); document.activeElement.blur(); render(); return; }
   if (f.classList.contains('townForm')) { const v = String(fd.get('town') || '').trim(); if (v) { document.activeElement.blur(); saveTown(v); } return; }
   if (f.id === 'mailForm') { const q = String(fd.get('q') || '').trim() || MAILQ_DEF; S.mailQ = q; try { localStorage.setItem('fh-mailq', q); } catch (x) {} document.activeElement.blur(); S.mail = { items: null, at: 0 }; refreshGoogle(); render(); }
@@ -1199,7 +1337,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListene
 /* ---------- Add anything (AI quick-add, see quickadd.js) ---------- */
 const QA = setupQuickAdd({
   S, esc, uid, ymd, parse, fmtD, fmtT, LISTS, put, del, toast, openDlg,
-  mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks,
+  mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks, notesForAI,
   ready: () => S.mode === 'db',
   getToken: async () => { const { data } = await store.sb.auth.getSession(); return data.session?.access_token || ''; },
 });

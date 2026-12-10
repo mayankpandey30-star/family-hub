@@ -441,3 +441,23 @@ body.homeview .top{display:none}
 }
 body.signed-out .tabbar,body.signed-out .fab,body.boardmode .tabbar,body.boardmode .fab,body.boardmode .moresheet{display:none!important}
 .townForm>:first-child{grid-column:auto!important}.townForm{margin-bottom:0}
+
+/* notes: what the assistant should know */
+.addnote textarea{width:100%;resize:vertical;min-height:64px;border:0;background:transparent;padding:0;font:inherit;font-size:15px;line-height:1.45;color:var(--ink);outline:none}
+.addnote .nhint{min-height:18px;margin:6px 0 10px}
+.addnote .nact{display:flex;gap:8px;align-items:center;justify-content:flex-end;border-top:1px solid var(--line);padding-top:10px}
+.addnote .nact select{width:auto;min-width:0;flex:0 1 auto}
+.addnote:focus-within{border-color:var(--ink)}
+.nhint{color:var(--acc)}
+.nrow{cursor:pointer}
+.nrow .tx{display:flex;flex-direction:column;gap:2px;line-height:1.4}
+.nrow .sn{font-size:13px;color:var(--mute);font-weight:400}
+.nrow.past .tx{color:var(--mute)}
+.ngroups h3 .dot{display:inline-block;vertical-align:middle}
+.nstale{border-color:color-mix(in srgb,var(--acc) 35%,var(--line))}
+.nstale .tx{display:flex;flex-direction:column;gap:2px}
+.nstale .sn{font-size:13px;color:var(--mute)}
+.vrow.quiet .tx{color:var(--mute)}
+.vflag.qn{color:var(--mute);background:var(--sunk);text-decoration:none}
+label.chk{display:flex;gap:10px;align-items:flex-start;font-weight:500;font-size:14px;margin-top:12px;cursor:pointer}
+label.chk input{width:16px;height:16px;min-height:0;margin:2px 0 0;flex:none;accent-color:var(--ink)}

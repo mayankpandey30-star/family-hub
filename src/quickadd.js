@@ -6,8 +6,8 @@
 import { htmlToText } from './tripscan.js';
 import * as V from './vault.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school', vault: 'Vault' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'vault' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Dinner', school_holiday: 'No school', vault: 'Vault', note: 'Note' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'todos', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'vault', note: 'notes' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -77,7 +77,7 @@ export function setupQuickAdd(app) {
       today: ymd(td), weekday: td.toLocaleDateString('en-GB', { weekday: 'long' }),
       members: S.members.map((m) => ({ id: m.id, name: m.name, role: m.role || '' })),
       trips: app.trips().filter((t) => app.tripEnd(t) >= cutoff).map((t) => ({ id: t.id, title: t.title, date: t.date, until: app.tripEnd(t) })),
-      lists, recipes: app.recipes().map((r) => ({ id: r.id, title: r.title })),
+      lists, recipes: app.recipes().map((r) => ({ id: r.id, title: r.title })), notes: app.notesForAI(),
     };
   }
 
@@ -112,6 +112,7 @@ export function setupQuickAdd(app) {
         const title = c.id === 'birthday' && who.length === 1 && app.mem(who[0])?.name === it.title ? '' : it.title;
         return { c: 'events', obj: { id: uid(), type: 'vault', cat: c.id, title, date, who, every: c.every, lead: c.lead, noYear: noYear && c.group === 'Celebrations', notes: it.notes } };
       }
+      case 'note': return { c: 'events', obj: { id: uid(), type: 'note', text: it.title + (it.notes && !it.title.includes(it.notes) ? ' ' + it.notes : ''), who, from: it.date > ymd(new Date()) ? it.date : '', until: it.end_date || '', trip: trip ? trip.id : '', about: '', quiet: false, mute: '', created: Date.now(), checked: Date.now() } };
       case 'school_holiday': return { holiday: { name: it.title, start: it.date, end: it.end_date && it.end_date >= it.date ? it.end_date : it.date } };
     }
     return null;
@@ -125,6 +126,7 @@ export function setupQuickAdd(app) {
     if (it.kind === 'trip' || it.kind === 'school_holiday') bits.push(fmtD(it.date) + (it.end_date && it.end_date !== it.date ? ' to ' + fmtD(it.end_date) : ''));
     if (it.kind === 'booking' && trip) bits.push('Adds to the ' + trip.title + ' trip');
     if (it.kind === 'vault') { const c = V.VCAT[it.vault_type] || V.VCAT.other; bits.push(c.label, it.date ? (/^1900-/.test(it.date) ? fmtD(ymd(new Date()).slice(0, 4) + it.date.slice(4)).replace(/^\w+ /, '') : fmtD(it.date)) : ''); }
+    if (it.kind === 'note') bits.push(it.end_date ? 'until ' + fmtD(it.end_date) : trip ? 'until the end of the ' + trip.title + ' trip' : 'ongoing', 'the assistant will remember it');
     if (it.kind === 'recipe') bits.push((it.ingredients || []).length + ' ingredients');
     if (it.kind === 'meal') { bits.push(fmtD(it.date)); const was = S.events.find((e) => e.id === 'meal-' + it.date); if (was && app.mealName(was)) bits.push('replaces ' + app.mealName(was)); }
     if (it.kind !== 'school_holiday' && it.kind !== 'recipe' && it.kind !== 'booking') bits.push(names(it.who) || 'everyone');
