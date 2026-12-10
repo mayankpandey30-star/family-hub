@@ -124,6 +124,7 @@ input[type=color]{padding:4px;height:40px}
 .banner{background:var(--accsoft);color:var(--ink);padding:8px max(4vw,16px);font-size:13px;font-weight:500;text-align:center}
 .gtag{display:inline-flex;align-items:center;font-size:11px;font-weight:500;color:var(--mute);background:var(--sunk);border-radius:5px;padding:0 6px}
 .cals .it{flex-wrap:wrap}.cals select{width:auto;flex:1 1 140px}
+.gaccs .it{padding-left:12px;padding-right:4px}
 
 /* dialog */
 dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(500px,94vw);background:var(--card);color:var(--ink);box-shadow:0 24px 64px rgba(10,12,18,.22)}
