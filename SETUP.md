@@ -163,9 +163,10 @@ one instead, press **Disconnect** next to it and connect it again with **+ Famil
 
 With Google connected, the **Trips** tab looks through travel booking emails (flights, hotels, Airbnb,
 trains, car hire) and the calendar (Gmail's own "Flight to …" and "Stay at …" events, and multi-day
-events like "Ski trip") and suggests trips. Tap **Add trip** to add one with its dates and bookings,
-or **Dismiss** to hide it for everyone. A new booking for a trip you already have shows as
-**Update trip**. Nothing is added unless someone taps.
+events like "Ski trip") and saves new trips for you, marked "Added from your bookings". Edit or
+delete them like any trip. A later booking for a trip you already have is added to that trip, and a
+trip you delete never comes back. It checks at most every 6 hours for the whole family (or tap
+**Check now**) and only reads emails it hasn't seen before. Google is only read, never changed.
 
 Most airlines, hotels, Booking.com and Airbnb hide a machine-readable copy of the booking in their
 emails, and the app reads that by itself. To also read booking emails that don't have it, give the

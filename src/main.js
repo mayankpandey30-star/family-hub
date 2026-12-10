@@ -154,6 +154,7 @@ async function refreshGoogle() {
     if (!S.cal.cals) { S.cal.cals = await G.listCalendars(); noteNewCals(); }
     await Promise.all([loadCalEvents(), loadMail()]);
     S.g = { state: 'ok' }; render();
+    setTimeout(scanTrips, 1500); // at most every few hours for the whole family, and only new emails
     clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
   } catch (e) { gFail(e); } finally { gBusy = false; }
 }
@@ -463,22 +464,24 @@ function tripWhen(t) {
   if (n > 1) return 'in ' + n + ' days'; if (n === 1) return 'tomorrow';
   if (td <= b) return 'day ' + (Math.round((td - a) / 864e5) + 1) + ' of ' + len; return 'done';
 }
-/* ---------- trip finder: suggestions from booking emails and calendar events (see tripscan.js) ---------- */
-// Nothing is added by itself: each suggestion is added, or dismissed, with a tap. Dismissed bookings are kept
-// in one shared settings record (kind events, type tripfinder) so nobody in the family sees them again.
+/* ---------- trip finder: trips from booking emails and calendar events (see tripscan.js) ---------- */
+// New bookings are saved as trips by themselves, for the family to edit or delete like any other trip.
+// One shared record (kind events, type tripfinder) remembers, for the whole family:
+//   seen      booking keys already turned into (or added to) a trip. They are never added again, so a trip
+//             someone deleted, or a booking someone removed, stays gone.
+//   mail      email ids already read, so no device fetches or sends them to Claude again.
+//   bookings  the bookings found so far (upcoming ones), so a booking that arrives later (the flight home,
+//             a hotel) joins the trip it belongs to.
+//   at        when anyone last checked. Checks happen at most every few hours, and only read new emails.
 const FINDER_ID = 'trip-finder';
+const TF_EVERY = 6 * 3600000;
 const finderRec = () => S.events.find((e) => e.id === FINDER_ID);
-S.tf = { list: null, at: 0, busy: false, err: '', ai: null };
-try { S.tf.ai = JSON.parse(localStorage.getItem('fh-tripai') || 'null'); } catch (e) {}
+S.tf = { at: 0, busy: false, err: '', ai: null };
 if (!store.sb) S.tf.ai = false; // Claude reading needs the app's own server (signed-in mode)
-let tfCache = {}; try { tfCache = JSON.parse(localStorage.getItem('fh-tripmail2') || '{}') || {}; } catch (e) {}
-const tfSave = () => { try { localStorage.setItem('fh-tripmail2', JSON.stringify(tfCache)); localStorage.setItem('fh-tripai', JSON.stringify(S.tf.ai)); } catch (e) {} };
-let tfBookings = [];
-const norm1 = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]+/g, '');
-function tfRebuild() {
-  const td = ymd(new Date());
-  S.tf.list = TS.suggestions(TS.groupTrips(tfBookings, td), trips(), finderRec()?.dismissed || []);
-}
+const norm1 = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]+/g, '');
+const hash = (str) => { let h = 5381; for (const ch of String(str)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); };
+const BOOKING_FIELDS = ['key', 'kind', 'start', 'end', 'at', 'from', 'to', 'place', 'name', 'no', 'ref', 'line', 'travellers', 'who', 'src', 'url'];
+const slim = (b) => Object.fromEntries(BOOKING_FIELDS.filter((k) => b[k] !== undefined && b[k] !== '' && !(Array.isArray(b[k]) && !b[k].length)).map((k) => [k, b[k]]));
 async function aiRead(emails) {
   const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return null;
   const r = await fetch('/api/trips/read', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ emails }) });
@@ -488,78 +491,69 @@ async function aiRead(emails) {
   return j;
 }
 async function scanTrips(force) {
-  if (S.tf.busy || S.g.state !== 'ok' || !G.hasToken()) return;
-  if (!force && S.tf.at && Date.now() - S.tf.at < 1800000) return;
+  if (S.tf.busy || S.g.state !== 'ok' || !G.hasToken() || S.mode === 'loading' || S.mode === 'auth' || S.mode === 'setup') return;
+  const rec0 = finderRec() || {};
+  if (!force && Date.now() - Math.max(rec0.at || 0, S.tf.at || 0) < TF_EVERY) return;
+  if (!force && Date.now() - (rec0.scanning || 0) < 120000) return; // another device is checking right now
   S.tf.busy = true; S.tf.err = ''; if (S.view === 'trips') render();
+  if (S.mode === 'db') put('events', { ...rec0, id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', scanning: Date.now() }); // tells other devices a check is under way
   try {
-    // A message already read is skipped, except one that had nothing machine-readable and wasn't
-    // shown to Claude yet, once Claude reading may have been switched on.
-    const known = (k) => { const c = tfCache[k]; return !!c && !(c.noai && S.tf.ai !== false); };
-    const mail = await G.bookingMail(TS.MAIL_QUERY, known, 40);
-    const fresh = {}, waiting = [];
+    const mailDone = new Set(rec0.mail || []);
+    const mail = await G.bookingMail(TS.MAIL_QUERY, (k) => mailDone.has(k), 40);
+    const found = [], cancelled = [], read = [], waiting = [];
     for (const m of mail) {
-      if (m.cached) { fresh[m.id] = tfCache[m.id]; continue; }
+      if (m.cached) continue;
       const r = TS.bookingsFromData(TS.structuredData(m.html));
-      if (r.bookings.length || r.cancelled.length) fresh[m.id] = { b: r.bookings.map((b) => ({ ...b, src: 'mail', url: m.url })), c: r.cancelled };
-      else { fresh[m.id] = { b: [], c: [], noai: 1 }; waiting.push(m); }
+      if (r.bookings.length || r.cancelled.length) { found.push(...r.bookings.map((b) => ({ ...b, src: 'mail', url: m.url }))); cancelled.push(...r.cancelled); read.push(m.id); }
+      else waiting.push(m);
     }
+    // Emails without booking data: Claude reads each one once, in batches of ten (each batch is one AI read).
     if (waiting.length && store.sb && S.tf.ai !== false) {
       for (let i = 0; i < waiting.length && i < 30; i += 10) {
         const part = waiting.slice(i, i + 10);
         const j = await aiRead(part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 8000) })));
         if (!j) break;
         S.tf.ai = !!j.enabled; if (!j.enabled) break;
-        for (const m of part) {
-          const r = TS.bookingsFromAI((j.bookings || []).filter((b) => b.email === m.id));
-          fresh[m.id] = { b: r.bookings.map((b) => ({ ...b, src: 'mail', url: m.url })), c: r.cancelled };
-        }
+        const r = TS.bookingsFromAI(j.bookings || []);
+        const url = Object.fromEntries(part.map((m) => [m.id, m.url]));
+        found.push(...r.bookings.map((b) => ({ ...b, src: 'mail', url: url[b.email] || '' }))); cancelled.push(...r.cancelled);
+        read.push(...part.map((m) => m.id));
       }
     }
-    tfCache = fresh; tfSave();
-    const today = new Date(), from = addDays(today, -14), to = addDays(today, 400);
+    const today = new Date(), td = ymd(today), from = addDays(today, -14), to = addDays(today, 400);
     const cal = (await Promise.all(selectedCals().map(async (c) => { try { return TS.bookingsFromCalendar(await G.listEventsWide(c, from, to), c.summary, c.id); } catch (e) { if (G.isExpired(e)) throw e; return []; } }))).flat();
     // Who is travelling: names on the booking that match the family's first names, or the person a calendar belongs to.
     const byName = (n) => { const f = norm1(n); return S.members.find((m) => f && norm1(m.name) === f.split(' ')[0]); };
     for (const b of cal) { const w = S.calMap[b.calId]; b.who = w && w !== 'all' ? [w] : []; }
-    for (const x of Object.values(fresh)) for (const b of x.b || []) b.who = [...new Set((b.travellers || []).map(byName).filter(Boolean).map((m) => m.id))];
-    const gone = new Set(Object.values(fresh).flatMap((x) => x.c || []));
-    tfBookings = Object.values(fresh).flatMap((x) => x.b || []).concat(cal).filter((b) => !gone.has(b.key));
-    tfRebuild(); S.tf.at = Date.now();
+    for (const b of found) b.who = [...new Set((b.travellers || []).map(byName).filter(Boolean).map((m) => m.id))];
+
+    // Everything known so far, newest copy of each booking winning; cancelled ones and long-past ones dropped.
+    const rec = finderRec() || rec0;
+    const gone = new Set(cancelled), keep = ymd(addDays(today, -60));
+    const byKey = new Map((rec.bookings || []).map((b) => [b.key, b]));
+    for (const b of found) byKey.set(b.key, slim(b));
+    const stored = [...byKey.values()].filter((b) => !gone.has(b.key) && (b.end || b.start) >= keep).slice(-400);
+    const seen = new Set([...(rec.seen || []), ...(rec.dismissed || [])]);
+    const sugg = TS.suggestions(TS.groupTrips([...stored, ...cal.filter((b) => !gone.has(b.key))], td), trips(), [...seen]);
+    const added = [], updated = [];
+    for (const s of sugg) {
+      s.add.forEach((b) => seen.add(b.key));
+      // Part of a trip someone deleted: leave it deleted.
+      if (s.kind === 'new' && s.items.some((b) => !s.add.includes(b) && seen.has(b.key))) continue;
+      if (s.kind === 'new') { const t = TS.applySuggestion(s, () => 'trip-auto-' + hash(s.add[0].key)); t.auto = true; put('events', t); added.push(t.title); }
+      else { put('events', TS.applySuggestion(s)); updated.push(s.trip.title); }
+    }
+    put('events', { ...(finderRec() || rec), id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', seen: [...seen].slice(-2000), mail: [...new Set([...(rec.mail || []), ...read])].slice(-1000), bookings: stored, at: Date.now(), scanning: 0, dismissed: undefined });
+    S.tf.at = Date.now();
+    if (added.length || updated.length) toast([added.length ? 'New ' + (added.length > 1 ? 'trips' : 'trip') + ' from your bookings: ' + added.join(', ') + '.' : '', updated.length ? 'Bookings added to ' + updated.join(', ') + '.' : ''].filter(Boolean).join(' '));
   } catch (e) { S.tf.err = G.isExpired(e) ? '' : errText(e); }
   finally { S.tf.busy = false; render(); }
 }
-function tfDismiss(s) {
-  const rec = finderRec() || { id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', dismissed: [] };
-  const before = rec.dismissed || [];
-  put('events', { ...rec, dismissed: [...new Set([...before, ...s.add.map((b) => b.key)])].slice(-500) });
-  tfRebuild(); render();
-  toast('Dismissed', () => { put('events', { ...(finderRec() || rec), dismissed: before }); tfRebuild(); render(); });
-}
-function tfAccept(s) {
-  const was = s.kind === 'update' ? { ...s.trip } : null;
-  const t = TS.applySuggestion(s, uid);
-  put('events', t); tfRebuild(); render();
-  toast(was ? 'Updated “' + t.title + '”' : 'Added “' + t.title + '”', () => { if (was) put('events', was); else del('events', t.id); tfRebuild(); render(); });
-}
 function tfHTML() {
-  const tf = S.tf;
-  if (S.g.state !== 'ok') return S.g.state === 'loading' ? '' : '<div class="panel finder"><p class="note">Connect Google and trips in your booking emails and calendar show up here to add with one tap.</p>' + gPrompt('email and calendar') + '</div>';
-  const list = tf.list || [];
-  const src = (b) => b.src === 'cal' ? (b.link ? '<a class="gtag" href="' + esc(b.link) + '" target="_blank" rel="noopener">Calendar</a>' : '<span class="gtag">Calendar</span>') : (b.url ? '<a class="gtag" href="' + esc(b.url) + '" target="_blank" rel="noopener">Email</a>' : '<span class="gtag">Email</span>');
-  const range = (a, b) => esc(fmtD(a)) + (b && b !== a ? ' to ' + esc(fmtD(b)) : '');
-  const card = (s, i) => {
-    const lines = s.add.map((b) => '<li>' + src(b) + ' ' + esc(b.line || b.name || s.title) + '</li>').join('');
-    const goers = (s.who || []).length ? s.who.map(mem).filter(Boolean).map((m) => m.name).join(', ') : (s.travellers || []).join(', ');
-    const going = goers ? ' · ' + esc(goers) : '';
-    if (s.kind === 'new') return '<div class="sugg"><div class="sgtext"><b>' + esc(s.title) + '</b><span class="sn">' + range(s.date, s.until) + going + '</span><ul class="sglines">' + lines + '</ul></div><div class="ma"><button class="btn small" data-tfadd="' + i + '">Add trip</button><button class="btn small ghost" data-tfno="' + i + '">Dismiss</button></div></div>';
-    const t = s.trip, moved = s.date !== t.date || s.until !== (t.until || t.date);
-    return '<div class="sugg"><div class="sgtext"><b>Update ' + esc(t.title) + '</b><span class="sn">' + (moved ? 'Dates become ' + range(s.date, s.until) : range(t.date, t.until)) + '</span>' + (s.add.some((b) => b.line) ? '<ul class="sglines">' + lines + '</ul>' : '') + '</div><div class="ma"><button class="btn small" data-tfadd="' + i + '">Update trip</button><button class="btn small ghost" data-tfno="' + i + '">Dismiss</button></div></div>';
-  };
-  const when = tf.at ? 'Checked ' + esc(new Date(tf.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : '';
-  const head = '<div class="sechead"><span class="wlab">From your email and calendar</span><span class="note">' + (tf.busy ? 'Looking for bookings…' : when + ' <button class="linkish" data-tfscan="1">Check again</button>') + '</span></div>';
-  if (tf.err) return '<div class="panel finder">' + head + '<p class="note err">' + esc(tf.err) + '</p></div>';
-  if (!list.length) return tf.list ? '<div class="finder quiet">' + head + '</div>' : '<div class="panel finder">' + head + '<p class="empty">Looking through booking emails and your calendar…</p></div>';
-  return '<div class="panel finder">' + head + list.map(card).join('') + '</div>';
+  const tf = S.tf, at = Math.max(finderRec()?.at || 0, tf.at || 0);
+  if (S.g.state !== 'ok') return S.g.state === 'loading' ? '' : '<div class="panel finder"><p class="note">Connect Google and trips from your booking emails and calendar are added here by themselves.</p>' + gPrompt('email and calendar') + '</div>';
+  const when = at ? 'Last checked ' + esc(new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })) : '';
+  return '<div class="finder quiet"><p class="note">' + (tf.busy ? 'Checking for new bookings…' : 'New flights, hotels and other bookings in your email and calendar are added as trips automatically. ' + when + ' · <button class="linkish" data-tfscan="1">Check now</button>') + '</p>' + (tf.err ? '<p class="note err">' + esc(tf.err) + '</p>' : '') + '</div>';
 }
 // The trip's own to-dos and reminders, side by side. They're the same items as in the main lists.
 function tripPlan(t, trav) {
@@ -591,14 +585,13 @@ function vTrips() {
     const n = Math.round((parse(t.date) - parse(td)) / 864e5), len = Math.round((parse(tripEnd(t)) - parse(t.date)) / 864e5) + 1;
     return '<section class="panel trip"><div class="trhead"><div><h3 data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '</h3><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + len + (len === 1 ? ' day' : ' days') + ' · ' + esc(whoArr(t).length ? trav.map((m) => m.name).join(', ') : 'Everyone') + '</p></div>' +
       '<div class="count"><b>' + (n > 0 ? n : '') + '</b><span>' + esc(n > 0 ? (n === 1 ? 'day to go' : 'days to go') : tripWhen(t)) + '</span></div></div>' +
+      (t.auto ? '<p class="note autonote">Added from your bookings. <button class="linkish" data-edit="events" data-id="' + esc(t.id) + '">Edit</button> or delete it if it isn’t right.</p>' : '') +
       (t.bookings ? '<div class="book"><span class="wlab">Bookings</span><p>' + esc(t.bookings) + '</p></div>' : '<p class="note"><button class="linkish" data-edit="events" data-id="' + esc(t.id) + '">Add flights, hotel and other bookings</button></p>') +
       tripPlan(t, trav) +
       '<div class="pack"><div class="sechead"><span class="wlab">Packing · ' + packed + ' of ' + items.length + ' packed</span></div>' +
       '<form class="add addpack" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Add something to pack…" required aria-label="Item"><select name="who" aria-label="For">' + groups.map(([id, nm]) => '<option value="' + esc(id) + '">' + esc(nm) + '</option>').join('') + '</select><button class="btn">Add</button></form>' +
       '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div></div></section>';
   };
-  if (S.tf.at) tfRebuild();
-  if (!S.tf.busy && (!S.tf.at || Date.now() - S.tf.at > 1800000)) setTimeout(scanTrips, 0);
   return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + tfHTML() +
     (up.length ? up.map(card).join('') : '<div class="panel"><p class="empty">No trips planned. Add one with its dates, and it shows on the calendar with a countdown and a packing list for each person.</p></div>') +
     (past.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:600;min-height:44px">Past trips (' + past.length + ')</summary><ul class="items">' + past.map((t) => '<li class="it"><span class="tx" data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '<span class="sn">' + esc(fmtD(t.date)) + ' to ' + esc(fmtD(tripEnd(t))) + '</span></span></li>').join('') + '</ul></details>' : '');
@@ -743,7 +736,7 @@ df.addEventListener('submit', (e) => {
   for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
   o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
-  if (o.type === 'trip') { o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
+  if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
   if (o.type === 'meal' && o.recipe) o.title = '';
   if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   if (o.type === 'chore') { o.rotate = fd.has('rotate'); o.day = +o.day; o.done = o.done || {}; if (o.rot == null) o.rot = chores().filter((x) => x.rotate && x.id !== o.id).length; }
@@ -754,7 +747,7 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newchore],[data-newtrip],[data-tfadd],[data-tfno],[data-tfscan],[data-tjob],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newchore],[data-newtrip],[data-tfscan],[data-tjob],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout]'); if (!t) return;
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
@@ -779,7 +772,6 @@ document.addEventListener('click', (e) => {
   if (t.dataset.mwk) { const v = +t.dataset.mwk; mealOff = v === 0 ? 0 : mealOff + v; render(); return; }
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
-  if (t.dataset.tfadd || t.dataset.tfno) { const sg = (S.tf.list || [])[+(t.dataset.tfadd || t.dataset.tfno)]; if (sg) (t.dataset.tfadd ? tfAccept : tfDismiss)(sg); return; }
   if (t.dataset.tfscan) { scanTrips(true); return; }
   if (t.dataset.tjob) { const tr = tripById(t.dataset.tjob); if (!tr) return; let due = ymd(addDays(parse(tr.date), -(+t.dataset.days || 0))); if (due < ymd(new Date())) due = ymd(new Date()); put('todos', { id: uid(), trip: tr.id, text: t.dataset.text, list: 'Trip', who: [], due, done: false, created: Date.now() }); return; }
   if (t.dataset.newtrip) { const td = ymd(new Date()); openDlg('events', { id: uid(), type: 'trip', title: '', date: td, until: td, who: [], bookings: '', notes: '', repeat: 'daily' }, true); return; }

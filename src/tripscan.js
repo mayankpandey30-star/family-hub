@@ -1,6 +1,6 @@
-// Trip finder: spots upcoming trips in booking emails and calendar events, READ ONLY.
-// It never adds anything by itself. It returns suggestions that the Trips tab shows, and the family adds
-// or dismisses each one with a tap.
+// Trip finder: spots upcoming trips in booking emails and calendar events. Google is only READ.
+// It turns bookings into trips (or additions to an existing trip); main.js saves them as ordinary trips
+// the family can edit or delete, and remembers what it has already done so nothing comes back.
 //
 // Where bookings come from:
 // - Booking emails. Airlines, hotels, Booking.com, Airbnb, rail and car hire companies hide a machine-readable
