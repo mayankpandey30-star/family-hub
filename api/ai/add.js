@@ -12,7 +12,7 @@ const KEY = process.env.ANTHROPIC_API_KEY || '';
 const MAX_TEXT = 20000, MAX_FILES = 4, MAX_FILE_B64 = 3_000_000, MAX_TOTAL_B64 = 4_000_000, MAX_ITEMS = 25;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-export const KINDS = ['event', 'todo', 'grocery', 'reminder', 'trip', 'booking', 'recipe', 'meal', 'school_holiday', 'chore'];
+export const KINDS = ['event', 'todo', 'grocery', 'reminder', 'trip', 'booking', 'recipe', 'meal', 'school_holiday'];
 const str = (description) => ({ type: 'string', description });
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['summary', 'items'],
@@ -25,12 +25,12 @@ const SCHEMA = {
         required: ['kind', 'title', 'date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link'],
         properties: {
           kind: { type: 'string', enum: KINDS },
-          title: str('Event name, to-do or reminder wording, grocery item, trip destination city, booking line, recipe name, dinner, holiday name or chore. Short and clear, like the family would write it.'),
+          title: str('Event name, to-do or reminder wording, grocery item, trip destination city, booking line, recipe name, dinner or holiday name. Short and clear, like the family would write it.'),
           date: str('YYYY-MM-DD: event day, to-do due date, reminder day, trip start, dinner day, holiday start. Empty if none.'),
           end_date: str('YYYY-MM-DD: last day of a trip or holiday, or the last date a repeating event happens. Otherwise empty.'),
           time: str('HH:MM 24-hour start time or reminder time, or empty.'),
           end_time: str('HH:MM 24-hour end time, or empty.'),
-          repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekends', 'weekly', 'schoolday', 'termweekly'], description: 'For events: how it repeats ("schoolday" = every school day in term, "termweekly" = weekly in term time only). For chores: daily, weekdays, weekends or weekly. Otherwise none.' },
+          repeat: { type: 'string', enum: ['none', 'daily', 'weekdays', 'weekly', 'schoolday', 'termweekly'], description: 'For events: how it repeats ("schoolday" = every school day in term, "termweekly" = weekly in term time only). Otherwise none.' },
           who: { type: 'array', items: { type: 'string' }, description: 'Ids of the family members this is for. Empty means the whole family or not known.' },
           list: str('For a to-do: the list it belongs on (one of the family\'s lists if one fits). Otherwise empty.'),
           trip_id: str('Id of one of the family\'s existing trips this belongs to (bookings, and trip to-dos or reminders), or empty.'),
@@ -56,7 +56,6 @@ Kinds of item:
 - recipe: a recipe to keep, with its ingredients.
 - meal: a dinner planned for a particular day.
 - school_holiday: a day or days with no school (half term, INSET days, bank holidays from a school letter). Title is its name.
-- chore: a regular household job, with repeat daily, weekdays, weekends or weekly (date is then a day in the first week it is done).
 
 Rules:
 - Only add what the content actually says or clearly implies. Do not invent dates, times or people. Leave a field empty rather than guess.
@@ -105,7 +104,6 @@ export function cleanItems(items, ctx) {
     if (it.end_date && it.date && it.end_date < it.date) it.end_date = '';
     if (it.kind === 'booking' && !it.trip_id) { it.kind = 'trip'; }
     if (['event', 'meal', 'school_holiday', 'trip'].includes(it.kind) && !it.date) continue;
-    if (it.kind === 'chore' && !['daily', 'weekdays', 'weekends', 'weekly'].includes(it.repeat)) it.repeat = 'weekly';
     if (it.kind === 'event' && !['none', 'daily', 'weekdays', 'weekly', 'schoolday', 'termweekly'].includes(it.repeat)) it.repeat = 'none';
     out.push(it);
     if (out.length >= MAX_ITEMS) break;
