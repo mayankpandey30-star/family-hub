@@ -6,6 +6,7 @@ import * as SG from './suggest.js';
 import * as V from './vault.js';
 import * as H from './home.js';
 import * as PK from './packing.js';
+import * as GR from './groceries.js';
 
 const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
 // To-do lists. Groceries used to be one of them; grocery items are still todos with list 'Groceries' (so
@@ -411,39 +412,75 @@ function mealChanged(prev, obj) {
   }
   if (o.type !== 'meal') return;
   const n = syncGroc(o.id, prev ? ingList(mealRecipe(prev)) : [], obj && obj.date >= td ? ingList(mealRecipe(obj)) : []);
-  if (n) toast(n + (n === 1 ? ' ingredient' : ' ingredients') + ' for ' + mealName(obj) + ' added to Groceries', () => { for (const t of S.todos.filter((x) => isGroc(x) && x.auto && !x.done && (x.meals || []).length === 1 && x.meals[0] === obj.id)) del('todos', t.id, true); });
+  if (n) toast(n + (n === 1 ? ' ingredient' : ' ingredients') + ' for ' + mealName(obj) + ' added to Groceries', () => { for (const x of ingList(mealRecipe(obj))) dropGrocPart(obj.id, normI(x)); });
+}
+// Auto grocery items add the same ingredient up across dishes: "500g beef mince" for Lasagne and
+// "400g beef mince" for Chilli become one item "900g beef mince". Each item keeps one part per dish line
+// ({m: meal id, l: the line, n: name, q: amount, u: unit}) so a dish's share can come off again on its own.
+const grocKey = (t) => t.key || GR.keyOf(GR.parseIng(t.text).name);
+const toPart = (m, x) => { const p = GR.parseIng(x); return { m, l: normI(x), n: p.name, q: p.q, u: p.u }; };
+// Older auto items (from before amounts were added up) get parts from their own text.
+const partsOf = (t) => t.parts || (t.meals || []).map((m) => toPart(m, t.text));
+const withParts = (t, parts) => ({ ...t, parts, key: t.key || grocKey(t), meals: [...new Set(parts.map((p) => p.m))], text: GR.lineFor(parts) });
+// Adds one dish line to the list. Returns true when it made a new item.
+function addGrocPart(id, x) {
+  const k = normI(x), key = GR.parseIng(x).key, open = openGroc();
+  const hand = open.find((t) => !t.auto && normI(t.text) === k); // typed in by hand: just note the dish
+  if (hand) { if (!(hand.meals || []).includes(id)) put('todos', { ...hand, meals: [...(hand.meals || []), id] }); return false; }
+  const have = open.find((t) => t.auto && grocKey(t) === key);
+  if (have) {
+    const parts = partsOf(have); if (parts.some((p) => p.m === id && p.l === k)) return false;
+    put('todos', withParts(have, [...parts, toPart(id, x)])); return false;
+  }
+  put('todos', withParts({ id: uid(), list: GROC, who: [], due: '', done: false, created: Date.now(), auto: true, key }, [toPart(id, x)]));
+  return true;
+}
+// Takes one dish line off the list again, leaving the other dishes' amounts.
+function dropGrocPart(id, k) {
+  for (const t of openGroc().filter((x) => (x.meals || []).includes(id))) {
+    if (!t.auto) { if (normI(t.text) === k) put('todos', { ...t, meals: t.meals.filter((x) => x !== id) }); continue; }
+    const parts = partsOf(t), left = parts.filter((p) => !(p.m === id && p.l === k));
+    if (left.length === parts.length) continue;
+    if (!left.length) del('todos', t.id, true); else put('todos', withParts(t, left));
+  }
 }
 function syncGroc(id, before, after) {
   const B = new Map(before.map((x) => [normI(x), x])), A = new Map(after.map((x) => [normI(x), x]));
-  for (const k of B.keys()) if (!A.has(k)) {
-    for (const t of openGroc().filter((x) => (x.meals || []).includes(id) && normI(x.text) === k)) {
-      const meals = t.meals.filter((x) => x !== id);
-      if (t.auto && !meals.length) del('todos', t.id, true); else put('todos', { ...t, meals });
-    }
-  }
+  for (const k of B.keys()) if (!A.has(k)) dropGrocPart(id, k);
   if (!autoGroc()) return 0;
   let n = 0;
-  for (const [k, x] of A) if (!B.has(k)) {
-    const have = openGroc().find((t) => normI(t.text) === k);
-    if (have) { if (!(have.meals || []).includes(id)) put('todos', { ...have, meals: [...(have.meals || []), id] }); }
-    else { put('todos', { id: uid(), text: x, list: GROC, who: [], due: '', done: false, created: Date.now(), auto: true, meals: [id] }); n++; }
-  }
+  for (const [k, x] of A) if (!B.has(k) && addGrocPart(id, x)) n++;
   return n;
 }
-// Ingredients of the meals planned for a week (from today on) that aren't on the list yet.
+// Is this dish line already counted on the open list?
+function grocHas(id, x) {
+  const k = normI(x);
+  return openGroc().some((t) => (t.auto ? partsOf(t).some((p) => p.m === id && p.l === k) || (!t.parts && normI(t.text) === k) : normI(t.text) === k));
+}
+// Ingredients of the meals planned for a week (from today on) that aren't on the list yet, added up the same way.
 function weekMissing(mon) {
-  const td = ymd(todayStart()), have = new Set(openGroc().map((t) => normI(t.text))), out = new Map();
+  const td = ymd(todayStart()), out = new Map();
   for (let i = 0; i < 7; i++) {
     const k = ymd(addDays(mon, i)); if (k < td) continue;
-    for (const [s] of SLOTS) { const m = mealAt(k, s); for (const x of ingList(mealRecipe(m))) { const n = normI(x); if (have.has(n)) continue; if (!out.has(n)) out.set(n, { text: x, meals: [] }); out.get(n).meals.push(m.id); } }
+    for (const [s] of SLOTS) {
+      const m = mealAt(k, s);
+      for (const x of ingList(mealRecipe(m))) {
+        if (grocHas(m.id, x)) continue;
+        const key = GR.parseIng(x).key; if (!out.has(key)) out.set(key, { lines: [], parts: [] });
+        const g = out.get(key); if (g.parts.some((p) => p.m === m.id && p.l === normI(x))) continue;
+        g.lines.push([m.id, x]); g.parts.push(toPart(m.id, x));
+      }
+    }
   }
-  return [...out.values()];
+  return [...out.values()].map((g) => ({ ...g, text: GR.lineFor(g.parts) }));
 }
 function addWeekToGroceries(mon) {
-  const add = weekMissing(mon).map((x) => ({ id: uid(), text: x.text, list: GROC, who: [], due: '', done: false, created: Date.now(), auto: true, meals: x.meals }));
-  if (!add.length) { toast('Groceries already has everything for these meals.'); return; }
-  add.forEach((t) => put('todos', t));
-  toast('Added ' + add.length + (add.length === 1 ? ' item' : ' items') + ' to Groceries', () => add.forEach((t) => del('todos', t.id, true)));
+  const miss = weekMissing(mon);
+  if (!miss.length) { toast('Groceries already has everything for these meals.'); return; }
+  const before = new Map(openGroc().map((t) => [t.id, t]));
+  let n = 0; for (const g of miss) for (const [id, x] of g.lines) if (addGrocPart(id, x)) n++;
+  const changed = S.todos.filter((t) => isGroc(t) && (!before.has(t.id) || before.get(t.id) !== t));
+  toast((n ? 'Added ' + n + (n === 1 ? ' item' : ' items') : 'Updated amounts') + ' on Groceries', () => changed.forEach((t) => (before.has(t.id) ? put('todos', before.get(t.id)) : del('todos', t.id, true))));
 }
 const weekWord = (mon) => (mealOff === 0 ? 'this week' : mealOff === 1 ? 'next week' : 'the week of ' + MON[mon.getMonth()] + ' ' + mon.getDate());
 function vMeals() {
@@ -468,11 +505,19 @@ function vMealPlan() {
     '<div class="week">' + cards + '</div>' +
     '<a class="panel sec groc" href="#groceries"><div><h3>Groceries</h3><p class="note">' + (n ? n + (n === 1 ? ' thing' : ' things') + ' to buy' : 'Nothing to buy yet') + (miss ? ' · ' + miss + ' for ' + weekWord(mon) + '’s meals not on the list' : autoGroc() ? ' · planned recipes add their ingredients' : '') + '</p></div><span class="btn small ghost">Open list</span></a>';
 }
-// Which planned meals a grocery item is for, such as "Lasagne Tue, Chilli Fri".
+// Which planned meals a grocery item is for, such as "Lasagne Tue 500g, Chilli Fri 400g". Amounts are
+// shown per dish only when the item adds up more than one dish.
 function grocFor(t) {
+  const meal = (id) => S.events.find((e) => e.id === id), lab = (m) => mealName(m) + ' ' + DOW[parse(m.date).getDay()].slice(0, 3);
+  const parts = t.parts && t.auto ? t.parts.filter((p) => meal(p.m)) : null;
+  if (parts && parts.length > 1) {
+    const by = new Map();
+    for (const p of parts.slice().sort((a, b) => meal(a.m).date.localeCompare(meal(b.m).date))) { const L = lab(meal(p.m)); if (!by.has(L)) by.set(L, []); by.get(L).push(p); }
+    return [...by].map(([L, ps]) => { const a = GR.sumParts(ps).join(' + '); return L + (a ? ' ' + (/^[\d½⅓⅔¼¾]+$/.test(a) ? '×' + a : a) : ''); }).join(' · ');
+  }
   const seen = new Set();
-  return (t.meals || []).map((id) => S.events.find((e) => e.id === id)).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date))
-    .map((m) => mealName(m) + ' ' + DOW[parse(m.date).getDay()].slice(0, 3)).filter((x) => !seen.has(x) && seen.add(x)).join(', ');
+  return (t.meals || []).map(meal).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date))
+    .map(lab).filter((x) => !seen.has(x) && seen.add(x)).join(', ');
 }
 function grocRow(t) {
   const f = grocFor(t);
@@ -1131,7 +1176,7 @@ df.addEventListener('submit', (e) => {
   for (const [k, v] of fd.entries()) if (k !== 'who') o[k] = String(v).trim();
   o.who = fd.getAll('who').map(String); if (o.list === '') o.list = 'Home';
   if (cur.c === 'todos' && !o.due) o.time = '';
-  if (cur.c === 'todos' && isGroc(cur.obj) && normI(o.text) !== normI(cur.obj.text)) delete o.auto; // renamed by hand: the app won't take it off
+  if (cur.c === 'todos' && isGroc(cur.obj) && normI(o.text) !== normI(cur.obj.text)) { delete o.auto; delete o.parts; delete o.key; } // renamed by hand: the app won't take it off
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
   if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
   if (o.type === 'vault') { o.every = +o.every || 0; o.lead = +o.lead || 0; o.noYear = V.isCelebration(o) && fd.has('noYear'); }
