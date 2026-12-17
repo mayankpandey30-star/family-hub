@@ -382,6 +382,7 @@ dialog.qadlg{width:min(640px,96vw);max-height:92vh}
 .qak{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);padding-top:3px}
 .qat b{display:block;font-weight:600}
 .qat .sn{display:block;color:var(--mute);font-size:13px}
+.qat .qaalt{display:block;min-height:32px;padding:4px 0;font-size:13px;text-align:left}
 .qacard .ma{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .qacard.done .qat{opacity:.55}
 .qaok{font-size:13px;font-weight:500;color:var(--acc)}

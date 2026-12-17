@@ -9,6 +9,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { getUser, HttpError } from '../google/_lib.js';
 import { familyOf, takeAiRead } from './_usage.js';
+import { sayDate, todayFrom } from './_dates.js';
 
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 
@@ -29,7 +30,7 @@ export default async function handler(req, res) {
     if (!KEY) { res.status(200).json({ enabled: false }); return; }
     const b = req.body || {};
     const name = String(b.name || '').replace(/[<>"]/g, '').slice(0, 40);
-    const today = /^\d{4}-\d{2}-\d{2}$/.test(b.today || '') ? b.today : new Date().toISOString().slice(0, 10);
+    const today = todayFrom(b.today);
     const hour = Math.max(0, Math.min(23, parseInt(b.hour, 10) || 8));
     const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 40).map((f) => String(f || '').replace(/</g, '‹').slice(0, 300)).filter(Boolean);
     if (!facts.length) { res.status(200).json({ enabled: true, text: '' }); return; }
@@ -41,7 +42,7 @@ export default async function handler(req, res) {
       max_tokens: 1500,
       output_config: { effort: 'low' },
       system: SYSTEM,
-      messages: [{ role: 'user', content: 'Briefing for ' + (name || 'the parent') + '. Date ' + today + ', local time about ' + hour + ':00.\n\n<facts>\n' + facts.map((f) => '- ' + f).join('\n') + '\n</facts>' }],
+      messages: [{ role: 'user', content: 'Briefing for ' + (name || 'the parent') + '. Today is ' + sayDate(today) + ', local time about ' + hour + ':00.\n\n<facts>\n' + facts.map((f) => '- ' + f).join('\n') + '\n</facts>' }],
     });
     if (msg.stop_reason === 'refusal' || msg.stop_reason === 'max_tokens') { res.status(200).json({ enabled: true, text: '' }); return; }
     const text = msg.content.filter((x) => x.type === 'text').map((x) => x.text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 600);
