@@ -74,7 +74,7 @@ export function setupQuickAdd(app) {
     const td = new Date(), cutoff = ymd(new Date(td.getFullYear(), td.getMonth(), td.getDate() - 7));
     const lists = [...new Set([...app.LISTS, ...S.todos.filter((t) => !t.trip && !app.isGroc(t)).map((t) => t.list || 'Home')])];
     return {
-      today: ymd(td), weekday: td.toLocaleDateString('en-GB', { weekday: 'long' }),
+      today: ymd(td),
       members: S.members.map((m) => ({ id: m.id, name: m.name, role: m.role || '' })),
       trips: app.trips().filter((t) => app.tripEnd(t) >= cutoff).map((t) => ({ id: t.id, title: t.title, date: t.date, until: app.tripEnd(t) })),
       lists, recipes: app.recipes().map((r) => ({ id: r.id, title: r.title })),
@@ -173,7 +173,7 @@ export function setupQuickAdd(app) {
       if (!cards.length) h += '<p class="empty">' + (Q.result.cards.length ? 'All done.' : 'Nothing to add from that.') + '</p>';
       h += cards.map((c) => {
         const i = Q.result.cards.indexOf(c), it = c.it, done = c.state === 'added';
-        return '<div class="qacard' + (done ? ' done' : '') + '"><span class="qak">' + esc(KIND_LABEL[it.kind]) + '</span><div class="qat"><b>' + esc(mealTitle(it)) + '</b><span class="sn">' + esc(detail(it)) + '</span></div><div class="ma">' +
+        return '<div class="qacard' + (done ? ' done' : '') + '"><span class="qak">' + esc(KIND_LABEL[it.kind]) + '</span><div class="qat"><b>' + esc(mealTitle(it)) + '</b><span class="sn">' + esc(detail(it)) + '</span>' + (it.alt_date && !done ? '<button type="button" class="linkish qaalt" data-qaalt="' + i + '">Or did you mean ' + esc(fmtD(it.alt_date)) + '?</button>' : '') + '</div><div class="ma">' +
           (done ? '<span class="qaok">Added</span><a class="btn small ghost" href="#' + KIND_TAB[it.kind] + '" data-qago="1">Open</a><button type="button" class="btn small ghost" data-qaundo="' + i + '">Undo</button>'
             : '<button type="button" class="btn small" data-qaadd="' + i + '">Add</button>' + (it.kind !== 'school_holiday' ? '<button type="button" class="btn small ghost" data-qaedit="' + i + '">Edit</button>' : '') + '<button type="button" class="btn small ghost" data-qaskip="' + i + '">Skip</button>') + '</div></div>';
       }).join('');
@@ -237,11 +237,17 @@ export function setupQuickAdd(app) {
     if (t.id === 'qaGo') { read(); return; }
     if (t.id === 'qaClear') { clear(); return; }
     if (t.id === 'qaMic') { toggleMic(); return; }
-    const b = t.closest('[data-qarm],[data-qaadd],[data-qaedit],[data-qaskip],[data-qaundo],[data-qaall],[data-qago]'); if (!b) return;
+    const b = t.closest('[data-qaalt],[data-qarm],[data-qaadd],[data-qaedit],[data-qaskip],[data-qaundo],[data-qaall],[data-qago]'); if (!b) return;
     if (b.dataset.qago) { dlg.close(); return; }
     if (b.dataset.qarm) { Q.files.splice(+b.dataset.qarm, 1); draw(); return; }
     if (b.dataset.qaall) { Q.result.cards.filter((c) => c.state === 'new').forEach((c) => addOne(c)); app.toast('Added to your plans'); return; }
-    const card = Q.result?.cards[+(b.dataset.qaadd || b.dataset.qaedit || b.dataset.qaskip || b.dataset.qaundo)]; if (!card) return;
+    const card = Q.result?.cards[+(b.dataset.qaalt || b.dataset.qaadd || b.dataset.qaedit || b.dataset.qaskip || b.dataset.qaundo)]; if (!card) return;
+    if (b.dataset.qaalt) { // swap to the other day it could mean, moving an end date along with it
+      const it = card.it, gap = Math.round((new Date(it.alt_date + 'T12:00:00') - new Date(it.date + 'T12:00:00')) / 864e5);
+      const shift = (d) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + gap); return ymd(x); };
+      card.it = { ...it, date: it.alt_date, alt_date: it.date, end_date: it.end_date && (it.repeat || 'none') === 'none' ? shift(it.end_date) : it.end_date };
+      draw(); return;
+    }
     if (b.dataset.qaadd) addOne(card);
     else if (b.dataset.qaedit) editOne(card);
     else if (b.dataset.qaskip) { card.state = 'gone'; draw(); }

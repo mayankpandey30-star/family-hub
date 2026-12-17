@@ -7,6 +7,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { getUser, HttpError } from '../google/_lib.js';
 import { familyOf, takeAiRead } from './_usage.js';
+import { calendarText, todayFrom } from './_dates.js';
 
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 const MAX_TEXT = 20000, MAX_FILES = 4, MAX_FILE_B64 = 3_000_000, MAX_TOTAL_B64 = 4_000_000, MAX_ITEMS = 25;
@@ -24,11 +25,12 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['kind', 'title', 'date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link', 'vault_type', 'meal_slot'],
+        required: ['kind', 'title', 'date', 'alt_date', 'end_date', 'time', 'end_time', 'repeat', 'who', 'list', 'trip_id', 'recipe_id', 'ingredients', 'notes', 'link', 'vault_type', 'meal_slot'],
         properties: {
           kind: { type: 'string', enum: KINDS },
           title: str('Event name, to-do or reminder wording, grocery item, trip destination city, booking line, recipe name, meal or holiday name. Short and clear, like the family would write it.'),
           date: str('YYYY-MM-DD: event day, to-do due date, reminder day, trip start, meal day, holiday start. Empty if none.'),
+          alt_date: str('YYYY-MM-DD: only when the wording leaves the day open (such as "next Friday", which can mean this coming Friday or the one in next week): the other day it could mean. Otherwise empty.'),
           end_date: str('YYYY-MM-DD: last day of a trip or holiday, or the last date a repeating event happens. Otherwise empty.'),
           time: str('HH:MM 24-hour start time or reminder time, or empty.'),
           end_time: str('HH:MM 24-hour end time, or empty.'),
@@ -67,7 +69,8 @@ Rules:
 - Only add what the content actually says or clearly implies. Do not invent dates, times or people. Leave a field empty rather than guess.
 - An invitation or event usually needs one event. Add a todo or reminder only when the content asks the family to do something (reply, pay, bring, sign, buy) and say when it is due.
 - Put each thing in once: don't add the same event as both an event and a reminder.
-- Work out dates from today's date given below. When a date has no year, use the next one on or after today. "Next Friday" means the Friday of next week.
+- Take dates from the calendar given below rather than working them out. When a date has no year, use the next one on or after today.
+- When the wording could mean two different days, put the more likely one in date and the other in alt_date, and the family picks. "Next Friday" is the usual case: said on a Thursday to Sunday it nearly always means the Friday of next week; said early in the week it can mean either. Leave alt_date empty when the day is clear.
 - Set who to the family members it is for, using their ids. Match names, nicknames, "Mum", "Dad" and school years sensibly. Leave who empty when it is for everyone or you can't tell.
 - If a booking or trip to-do matches one of the family's existing trips by place or dates, set trip_id to that trip's id. A todo or reminder can have a trip_id too.
 - If the content has nothing to plan, return no items and say so in the summary.
@@ -81,8 +84,7 @@ const clip = (v, n) => String(v ?? '').slice(0, n);
 function cleanContext(c = {}) {
   const arr = (a, n) => (Array.isArray(a) ? a.slice(0, n) : []);
   return {
-    today: ok(c.today) ? c.today : new Date().toISOString().slice(0, 10),
-    weekday: clip(c.weekday, 12),
+    today: todayFrom(c.today),
     members: arr(c.members, 12).map((m) => ({ id: clip(m.id, 40), name: clip(m.name, 60), role: clip(m.role, 40) })).filter((m) => m.id),
     trips: arr(c.trips, 20).map((t) => ({ id: clip(t.id, 60), title: clip(t.title, 80), date: clip(t.date, 10), until: clip(t.until, 10) })).filter((t) => t.id),
     lists: arr(c.lists, 20).map((l) => clip(l, 40)).filter(Boolean),
@@ -98,7 +100,7 @@ export function cleanItems(items, ctx) {
     if (!x || !KINDS.includes(x.kind)) continue;
     const it = {
       kind: x.kind, title: clip(x.title, 200).trim(),
-      date: ok(x.date) ? x.date : '', end_date: ok(x.end_date) ? x.end_date : '',
+      date: ok(x.date) ? x.date : '', alt_date: ok(x.alt_date) && ok(x.date) && x.alt_date !== x.date ? x.alt_date : '', end_date: ok(x.end_date) ? x.end_date : '',
       time: okT(x.time) ? x.time : '', end_time: okT(x.end_time) ? x.end_time : '',
       repeat: clip(x.repeat, 12) || 'none',
       who: [...new Set((Array.isArray(x.who) ? x.who : []).map(String).filter((id) => members.has(id)))],
@@ -125,7 +127,7 @@ export function cleanItems(items, ctx) {
 }
 
 function contextText(ctx) {
-  return '<family>\nToday is ' + (ctx.weekday ? ctx.weekday + ' ' : '') + ctx.today + '.\n' +
+  return '<calendar>\n' + calendarText(ctx.today) + '\n</calendar>\n\n<family>\n' +
     'Family members: ' + (ctx.members.map((m) => m.name + (m.role ? ' (' + m.role + ')' : '') + ' id=' + m.id).join('; ') || 'not given') + '\n' +
     'To-do lists: ' + (ctx.lists.join(', ') || 'Home') + '\n' +
     'Existing trips: ' + (ctx.trips.map((t) => t.title + ' ' + t.date + ' to ' + (t.until || t.date) + ' id=' + t.id).join('; ') || 'none') + '\n' +
