@@ -486,3 +486,4 @@ body.homeview .top{display:none}
 }
 body.signed-out .tabbar,body.signed-out .fab,body.boardmode .tabbar,body.boardmode .fab,body.boardmode .moresheet{display:none!important}
 .townForm>:first-child{grid-column:auto!important}.townForm{margin-bottom:0}
+.hrec{margin:8px 0 0;font-size:14px}
