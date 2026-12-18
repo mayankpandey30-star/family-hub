@@ -6,6 +6,7 @@ import * as SG from './suggest.js';
 import * as V from './vault.js';
 import * as H from './home.js';
 import * as PK from './packing.js';
+import { evIcon } from './evicons.js';
 import * as GR from './groceries.js';
 import * as M from './modules.js';
 import * as P from './projects.js';
@@ -242,7 +243,10 @@ let gIndex = [];
 /* ---------- helpers ---------- */
 const whoArr = (x) => Array.isArray(x.who) ? x.who : (x.who && x.who !== 'all' ? [x.who] : []);
 const forWho = (x) => S.who === 'all' || whoArr(x).length === 0 || whoArr(x).includes(S.who);
-function whoTags(x) { const a = whoArr(x); if (!a.length) return '<span><span class="dot" style="background:var(--fam)"></span>Everyone</span>'; return a.map((id) => { const m = mem(id); return m ? '<span><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</span>' : ''; }).join(''); }
+// A small round face with the person's initial (or the whole family's colours for everyone).
+const face = (m) => (m ? '<span class="mav" style="background:' + esc(m.color) + '" aria-hidden="true">' + ini(m.name) + '</span>' : '<span class="mav all" aria-hidden="true"></span>');
+const faceFor = (col, nm) => (col && !/var\(--fam\)/.test(col) ? face({ color: col, name: nm }) : face(null));
+function whoTags(x) { const a = whoArr(x); if (!a.length) return '<span>' + face(null) + 'Everyone</span>'; return a.map((id) => { const m = mem(id); return m ? '<span>' + face(m) + esc(m.name) + '</span>' : ''; }).join(''); }
 function firstColor(x) { const m = mem(whoArr(x)[0]); return m ? m.color : 'var(--fam)'; }
 /* ---------- school: term dates live in one settings record (kind events, type terms) ---------- */
 const REPEATS = [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['schoolday', 'School days (term time)'], ['termweekly', 'Weekly in term time']];
@@ -276,8 +280,8 @@ let lastDay = ymd(new Date());
 setInterval(() => { tick(); const d = ymd(new Date()); if (d !== lastDay || S.view === 'board') { lastDay = d; render(); } }, 15000);
 function renderChips() {
   S.members.slice(0, 4).forEach((m, i) => document.documentElement.style.setProperty('--m' + (i + 1), m.color));
-  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '"><span class="dot" style="background:var(--fam)"></span>Everyone</button>' +
-    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('');
+  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '">' + face(null) + 'Everyone</button>' +
+    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '">' + face(m) + esc(m.name) + '</button>').join('');
 }
 
 /* ---------- sign in and family setup ---------- */
@@ -303,7 +307,7 @@ function evRow(e, d, now) {
   const today = ymd(d) === ymd(new Date()); let cls = 'ev';
   if (today && e.time) { const nm = now.getHours() * 60 + now.getMinutes(); const [sh, sm] = e.time.split(':').map(Number); const st = sh * 60 + sm; let en = st + 60; if (e.end) { const [eh, em] = e.end.split(':').map(Number); en = eh * 60 + em; } if (nm >= en) cls += ' past'; else if (nm >= st) cls += ' now'; }
   const act = e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"';
-  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' && !e.type ? '<span>↻ ' + esc(REPEAT_LABEL[e.repeat] || e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
+  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0">' + evIcon(e) + '<div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' && !e.type ? '<span>↻ ' + esc(REPEAT_LABEL[e.repeat] || e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
 }
 // A to-do can have a due date and, optionally, a time to be reminded at (what used to be a separate reminder).
 const todoLate = (t) => { if (t.done || !t.due) return false; const n = new Date(), td = ymd(n); return t.due < td || (t.due === td && !!t.time && t.time < pad(n.getHours()) + ':' + pad(n.getMinutes())); };
@@ -903,7 +907,7 @@ function packSugHTML(t, trav, groups, hasItems) {
   const where = p.place ? p.place.name + (p.wx ? ' · ' + PK.weatherLine(p.wx) : p.state === 'loading' ? ' · checking the weather…' : '') : p.state === 'loading' ? 'Checking the weather…' : 'Couldn’t place “' + t.title + '” on the map, so there’s no weather. Name the trip after the town or city.';
   const rows = groups.map(([id, nm, col]) => {
     const mine = list.filter((s) => s.who === id); if (!mine.length) return '';
-    return '<div class="psrow"><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4><div class="pchips">' + mine.map((s) => '<span class="pchip"' + (s.why ? ' title="' + esc(s.why) + '"' : '') + '><button class="pa" data-padd="' + esc(s.key) + '" data-trip="' + esc(t.id) + '">+ ' + esc(s.text) + '</button><button class="pn" data-pno="' + esc(s.key) + '" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(s.text) + '">×</button></span>').join('') + '</div></div>';
+    return '<div class="psrow"><h4>' + faceFor(col, nm) + ' ' + esc(nm) + '</h4><div class="pchips">' + mine.map((s) => '<span class="pchip"' + (s.why ? ' title="' + esc(s.why) + '"' : '') + '><button class="pa" data-padd="' + esc(s.key) + '" data-trip="' + esc(t.id) + '">+ ' + esc(s.text) + '</button><button class="pn" data-pno="' + esc(s.key) + '" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(s.text) + '">×</button></span>').join('') + '</div></div>';
   }).join('');
   return '<details class="psug" data-ptrip="' + esc(t.id) + '"' + ((S.pkOpen[t.id] ?? hasItems < 5) ? ' open' : '') + '><summary><span class="wlab">Suggested · ' + list.length + '</span><span class="note">' + esc(where) + '</span></summary>' +
     '<div class="psbar"><p class="note">From who’s going, ' + ((n) => (n === 1 ? '1 night' : n ? n + ' nights' : 'a day trip'))(Math.round((parse(tripEnd(t)) - parse(t.date)) / 864e5)) + (p.wx ? ' and the weather' : '') + '. Tap to add, × if you don’t need it.</p><button class="btn small" data-pall="' + esc(t.id) + '">Add all ' + list.length + '</button></div>' + rows + '</details>';
@@ -925,7 +929,7 @@ function vTrips() {
       '<div class="pack"><div class="sechead"><span class="wlab">Packing · ' + packed + ' of ' + items.length + ' packed</span></div>' +
       '<form class="add addpack" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Add something to pack…" required aria-label="Item"><select name="who" aria-label="For">' + groups.map(([id, nm]) => '<option value="' + esc(id) + '">' + esc(nm) + '</option>').join('') + '</select><button class="btn">Add</button></form>' +
       packSugHTML(t, trav, groups, items.length) +
-      '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div></div></section>';
+      '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4>' + faceFor(col, nm) + ' ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div></div></section>';
   };
   return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + tfHTML() +
     (up.length ? up.map(card).join('') : '<div class="panel"><p class="empty">No trips planned. Add one with its dates, and it shows on the calendar with a countdown and a packing list for each person.</p></div>') +
@@ -945,7 +949,7 @@ function vSchool() {
   const onDay = (e, wd) => e.repeat === 'schoolday' || parse(e.date).getDay() === wd;
   const table = kids.map((m) => {
     const mine = sch.filter((e) => { const a = whoArr(e); return !a.length || a.includes(m.id); }).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
-    return '<section class="panel tt"><div class="sechead"><h3><span class="dot" style="background:' + esc(m.color) + '"></span> ' + esc(m.name) + '</h3><button class="btn small ghost" data-new="events" data-repeat="schoolday" data-for="' + esc(m.id) + '">+ Add</button></div>' +
+    return '<section class="panel tt"><div class="sechead"><h3>' + face(m) + ' ' + esc(m.name) + '</h3><button class="btn small ghost" data-new="events" data-repeat="schoolday" data-for="' + esc(m.id) + '">+ Add</button></div>' +
       (mine.length ? '<div class="ttgrid">' + WD.map((wd) => '<div><h4>' + DOW[wd].slice(0, 3) + '</h4>' + (mine.filter((e) => onDay(e, wd)).map((e) => '<button class="we" style="--c:' + esc(m.color) + '" data-edit="events" data-id="' + esc(e.id) + '"><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') || '<p class="empty">Nothing extra</p>') + '</div>').join('') + '</div>'
         : '<p class="empty">No routine yet. Add drop-off, pickup, PE or clubs, and pick “School days” or “Weekly in term time” so they skip the holidays.</p>') + '</section>';
   }).join('');
@@ -1129,7 +1133,7 @@ function wxHTML() {
   if (!S.wx.data) return '<section class="sec panel hwx"><p class="note">' + (S.wx.state === 'err' ? 'Couldn’t get the weather for ' + esc(t.name) + ' just now.' : 'Getting the forecast for ' + esc(t.name) + '…') + '</p></section>';
   const w = H.weatherSummary(S.wx.data, fmtT), tips = H.wearTips(S.wx.data, homeCtx());
   return '<section class="sec panel hwx wx-' + esc(w.icon || 'cloud') + '"><div class="hwxtop"><span class="hwxi">' + svgI(WXI[w.icon] || WXI.cloud, 36) + '</span><div><p class="hwxnow">' + esc(w.now) + ' <span>' + esc(w.label) + '</span></p><p class="note">' + esc([w.rain, w.high && 'high ' + w.high, w.low && 'low ' + w.low].filter(Boolean).join(' · ')) + ' · ' + esc(t.name) + '</p></div></div>' +
-    (tips.length ? '<div class="hwear"><span class="wlab">What to wear' + (H.wearDay() ? ' tomorrow' : '') + '</span><ul>' + tips.map((r) => '<li><span class="hdots">' + r.ms.map((m) => '<span class="dot" style="background:' + esc(m.color) + '"></span>').join('') + '</span><span><b>' + esc(r.ms.map((m) => m.name).join(' and ')) + ':</b> ' + esc(r.text) + '</span></li>').join('') + '</ul></div>' : '') + '</section>';
+    (tips.length ? '<div class="hwear"><span class="wlab">What to wear' + (H.wearDay() ? ' tomorrow' : '') + '</span><ul>' + tips.map((r) => '<li><span class="hdots">' + r.ms.map(face).join('') + '</span><span><b>' + esc(r.ms.map((m) => m.name).join(' and ')) + ':</b> ' + esc(r.text) + '</span></li>').join('') + '</ul></div>' : '') + '</section>';
 }
 function clashCard(c) {
   const e = c.e, me = meMember(), local = e.src !== 'g';
@@ -1227,7 +1231,7 @@ function homeHTML() {
   const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V;
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   const evs = eventsOn(d), dinner = mealName(mealOn(d)), dueToday = due.length;
-  const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('') + '</div></div>' : '';
+  const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '">' + face(m) + esc(m.name) + '</button>').join('') + '</div></div>' : '';
   const needs = clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
   return '<div class="home">' +
     '<div class="hhero"><div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
@@ -1279,7 +1283,7 @@ let justTicked = '', tickT = null, enterT = null;
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
   cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? (V.isCelebration(o) ? 'birthday or anniversary' : 'House date') : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : o.type === 'project' ? 'project' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
-  const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
+  const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '>' + face(m) + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (o.type === 'vault') h += vaultForm(o, picks);
   else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'project') h += '<label for="f_t">Project</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Redo the garden, a birthday party, sort the loft…" required><label for="f_g">Target date (optional)</label><input type="date" id="f_g" name="target" value="' + esc(o.target) + '">' + picks.replace('Leave everyone unticked for a whole-family item.', 'Who’s on it? Leave everyone unticked for a whole-family project.') + '<label for="f_n">Notes</label><textarea id="f_n" name="notes" rows="5" placeholder="Ideas, links, measurements, who to call…">' + esc(o.notes) + '</textarea>';
