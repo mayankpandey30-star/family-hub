@@ -88,7 +88,7 @@ export function suggestPacking(t, ctx) {
   const nights = Math.max(0, Math.round((parse(t.until && t.until >= t.date ? t.until : t.date) - parse(t.date)) / DAY));
   const clothes = Math.min(Math.max(nights + 1, 1), 7);
   const bk = String(t.bookings || '') + ' ' + (t.srcKeys || []).join(' ');
-  const flying = /\bflight|\bfly|airport|airways|airlines/i.test(bk) || (t.srcKeys || []).some((k) => String(k).startsWith('flight'));
+  const flying = /\bflight|\bfly|airport|airways|airlines/i.test(bk) || /\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4}\b/.test(bk) || (t.srcKeys || []).some((k) => String(k).startsWith('flight'));
   const carHire = /car hire|car rental|rental car/i.test(bk);
   const abroad = !!(place && home && place.cc && home.cc && place.cc !== home.cc) || (!!place && !home && flying);
   const far = place && home ? km(place, home) : 0;
