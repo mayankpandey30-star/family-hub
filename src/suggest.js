@@ -1,5 +1,5 @@
 // Suggested to-dos (some with a time to be reminded at) from what's coming up in the diary, and from
-// jobs Claude spotted in new emails (main.js scanMailJobs).
+// what the email reader found in new emails (mailreader.js): diary events, jobs and House dates.
 //
 // Built-in rules cover the common cases for free (trips and flights, birthdays, school trips,
 // appointments, dressing-up days, matches, parents' evenings, weddings, exams). Unusual one-off events
@@ -8,6 +8,8 @@
 //
 // Every suggestion has a stable key built from the rule and the event it's for, so a suggestion that
 // was added or dismissed is never offered again (main.js keeps those keys in a shared record).
+
+import { VCAT } from './vault.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -83,9 +85,10 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').r
 // occ: upcoming one-day events [{src, id|gid, title, notes, date, time, who[], rec, trip}] (trip = id of a trip it falls in)
 // trips: trip records. ai: cached Claude results [{k: evKey, s: [{kind, text, days, time}]}].
 // skip: keys already added or dismissed. items: existing to-dos (to avoid repeats).
-// mail: jobs Claude found in new emails [{k: email id, subj, url, s: [{text, date, time, trip}]}].
+// mail: what the email reader found [{k: email id, subj, url, from, s: [{t: 'todo'|'event'|'house', ...}]}]
+// (mailreader.js); events and vaultItems are the family's own, so something already added isn't offered again.
 // vault: ready-made suggestions from the Vault (vault.js vaultSuggestions), such as renewing a passport.
-export function suggest({ today, occ, trips, ai, skip, items, mail, vault }) {
+export function suggest({ today, occ, trips, ai, skip, items, mail, vault, events, vaultItems }) {
   const td = ymd(today), out = [], skipSet = new Set(skip || []);
   const have = new Set((items || []).map((x) => norm(x.text)));
   const haveSug = new Set((items || []).map((x) => x.sug).filter(Boolean));
@@ -120,10 +123,23 @@ export function suggest({ today, occ, trips, ai, skip, items, mail, vault }) {
     for (const [i, s] of (aiMap.get(k) || []).entries()) push('ai:' + k + ':' + i, s, e, 'ai');
   }
   const old = ymd(addDays(today, -7));
+  const haveEv = new Set((events || []).map((e) => e.date + ' ' + norm(e.title)));
+  const haveVault = new Set((vaultItems || []).map((v) => v.cat + ' ' + v.date));
   for (const m of mail || []) for (const [i, j] of (m.s || []).entries()) {
     const key = 'mail:' + m.k + ':' + i;
-    if (skipSet.has(key) || haveSug.has(key) || have.has(norm(j.text)) || (j.date && j.date < old)) continue; // a deadline long gone: drop it
-    out.push({ key, kind: 'todos', text: j.text, date: j.date ? (j.date > td ? j.date : td) : '', late: !!j.date && j.date < td, time: j.time || '', list: j.trip ? 'Trip' : 'Home', who: [], trip: j.trip || '', why: m.subj || 'an email', on: '', url: m.url || '', src: 'mail' });
+    if (skipSet.has(key) || haveSug.has(key)) continue;
+    const base = { key, who: j.who || [], trip: j.trip || '', why: m.subj || 'an email', url: m.url || '', from: m.from || '', src: 'mail' };
+    if (j.t === 'event') { // something on a date, for the diary
+      if (!(j.date >= td) || haveEv.has(j.date + ' ' + norm(j.title))) continue;
+      out.push({ ...base, kind: 'events', text: j.title, date: j.date, time: j.time || '', end: j.end || '', on: j.date, list: j.school ? 'School' : '' });
+    } else if (j.t === 'house') { // a renewal or expiry date to keep in House
+      if (!(j.date >= old) || haveVault.has(j.cat + ' ' + j.date)) continue;
+      const c = VCAT[j.cat] || VCAT.other;
+      out.push({ ...base, kind: 'vault', cat: c.id, title: j.title || '', text: (j.title ? c.label + ' · ' + j.title : c.label) + (c.group === 'Documents' ? ' runs out' : c.group === 'Car' || c.group === 'Home' ? ' renews' : ' due'), date: j.date, time: '', on: j.date, list: '' });
+    } else { // a job to do (older readers stored jobs without a type)
+      if (have.has(norm(j.text)) || (j.date && j.date < old)) continue; // a deadline long gone: drop it
+      out.push({ ...base, kind: 'todos', text: j.text, date: j.date ? (j.date > td ? j.date : td) : '', late: !!j.date && j.date < td, time: j.time || '', list: j.trip ? 'Trip' : j.school ? 'School' : 'Home', on: '' });
+    }
   }
   return out.sort((a, b) => ((a.date || '9999') + (a.time || '')).localeCompare((b.date || '9999') + (b.time || '')) || a.text.localeCompare(b.text));
 }

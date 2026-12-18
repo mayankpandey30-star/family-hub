@@ -8,6 +8,7 @@ import * as H from './home.js';
 import * as PK from './packing.js';
 import * as GR from './groceries.js';
 import * as M from './modules.js';
+import * as MR from './mailreader.js';
 
 // No family's names live in the code. Try-it-out mode starts with one person; a new family starts with
 // the person who set it up, and everyone else is added on the Family tab.
@@ -189,8 +190,8 @@ async function refreshGoogle() {
     await Promise.all([loadCalEvents(), loadMail(), loadAhead()]);
     S.g = { state: 'ok' }; render();
     setTimeout(askClaudeForSuggestions, 4000);
-    setTimeout(scanMailJobs, 9000);
-    setTimeout(() => { if (modOn('trips')) scanTrips(); }, 1500); // at most every few hours for the whole family, and only new emails
+    setTimeout(readMail, 9000); // all new email, at most every few hours for the whole family
+    setTimeout(() => { if (modOn('trips')) scanTrips(); }, 1500); // trips from the calendar
     clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
   } catch (e) { gFail(e); } finally { gBusy = false; }
 }
@@ -581,15 +582,19 @@ function diaryOcc() {
 }
 function suggestions() {
   const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: modOn('trips') ? trips() : [], ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: vaultVisible(), names: memNames }) });
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: modOn('trips') ? trips() : [], ai: r.ai, mail: mailFound(), skip: r.done, items: S.todos, events: S.events.filter((e) => !e.type), vaultItems: vaultItems(), vault: V.vaultSuggestions({ today: new Date(), vault: vaultVisible(), names: memNames }) });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
   const td = ymd(new Date());
   if (s.src === 'mail') {
-    const due = !s.date ? 'To-do' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date))) + (s.time ? ', ' + fmtT(s.time) : '');
+    const day = (d) => (d === td ? 'today' : fmtD(d));
+    const due = s.kind === 'events' ? 'Add to the diary, ' + day(s.date) + (s.time ? ', ' + fmtT(s.time) : '') :
+      s.kind === 'vault' ? 'Keep in House, ' + fmtD(s.date) :
+      !s.date ? 'To-do' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : 'To-do by ' + day(s.date)) + (s.time ? ', ' + fmtT(s.time) : '');
     const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
-    return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(due) + ' · from the email ' + from + '</span>' + (s.trip ? '<span class="who">' + tripTag(s) + '</span>' : '') + '</span>' +
+    const mute = s.from ? ' · <button class="linkish" data-mailmute="' + esc(s.from) + '" title="Stop reading email from ' + esc(s.from) + '">Mute sender</button>' : '';
+    return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(due) + ' · from the email ' + from + mute + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
       '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
   }
   const when = s.late ? 'Do it today' : s.time ? 'Remind ' + (s.date === td ? 'today' : fmtD(s.date)) + ', ' + fmtT(s.time) : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date));
@@ -610,6 +615,14 @@ function markSuggestions(keys, on) {
 }
 function addSuggestion(key) {
   const s = suggestions().find((x) => x.key === key); if (!s) return;
+  if (s.kind === 'events') { // from an email: into the diary, where the usual rules then suggest what to get ready
+    put('events', { id: uid(), title: s.text, date: s.date, time: s.time || '', end: s.end || '', who: s.who, repeat: 'none', notes: s.list === 'School' ? 'From a school email' : 'From email' });
+    markSuggestions([key], true); toast('Added “' + s.text + '” to the diary'); return;
+  }
+  if (s.kind === 'vault') { // from an email: a renewal or expiry date kept in House
+    put('events', { id: uid(), type: 'vault', cat: s.cat, title: s.title || '', who: s.who, date: s.date, notes: 'From email' });
+    markSuggestions([key], true); toast('Kept in House: ' + s.text); return;
+  }
   const base = { id: uid(), text: s.text, who: s.who, done: false, sug: s.key, ...(s.trip ? { trip: s.trip } : {}) };
   put('todos', { ...base, list: s.list || (s.trip ? 'Trip' : 'Home'), due: s.date, time: s.time || '', created: Date.now() });
   markSuggestions([key], true);
@@ -642,42 +655,93 @@ async function askClaudeForSuggestions() {
     put('events', { ...r, id: SUG_ID, type: 'suggester', title: 'Suggestions', ai: ai.slice(-300), asked: [...new Set([...(r.asked || []), ...(j.read || [])])].slice(-1000) });
   } catch (e) { /* try again later */ } finally { S.sgBusy = false; }
 }
-// New emails are read once by Claude for jobs to do (forms, assessments, payments, documents to keep, replies).
-// The shared record keeps the jobs found (mail), the emails already read (mailSeen) and when anyone last looked
-// (mailAt). At most every few hours per family; each batch of up to 15 emails is one AI read.
-const MAIL_JOBS_Q = 'newer_than:10d -category:promotions -category:social -category:forums -in:chats';
-const MAIL_JOBS_EVERY = 3 * 3600000;
-async function scanMailJobs() {
-  if (S.mode !== 'db' || S.sgAi === false || S.mjBusy || S.g.state !== 'ok' || !G.hasToken()) return;
-  const r0 = sugRec();
-  if (Date.now() - (r0.mailAt || 0) < MAIL_JOBS_EVERY || Date.now() - (r0.mailScanning || 0) < 300000) return;
-  S.mjBusy = true;
-  put('events', { ...r0, id: SUG_ID, type: 'suggester', title: 'Suggestions', mailScanning: Date.now() }); // tells other devices a check is under way
-  const read = [], found = [];
+/* ---------- the email reader: all new email, for every module (see mailreader.js) ---------- */
+const readerRec = () => S.events.find((e) => e.id === MR.READER_ID) || {};
+S.mr = { busy: false, err: '', ai: store.sb ? null : false };
+const putReader = (r, more) => put('events', { ...r, ...more, id: MR.READER_ID, type: 'mailreader', title: 'Email reader' });
+// What the reader found, for this login: someone's own (not family) account only shows to them; a muted
+// sender's emails stop showing; older jobs from before the reader existed still show until they're done.
+function mailFound() {
+  const r = readerRec(), muted = new Set(r.muted || []), me = S.user?.id || '';
+  const mine = (r.found || []).filter((m) => (!m.mine || m.mine === me) && !MR.isMuted({ from: m.from }, [...muted])).map((m) => ({ ...m, s: (m.s || []).filter((x) => x.t !== 'house' || modOn('house')).map((x) => (modOn('trips') ? x : { ...x, trip: '' })) }));
+  return [...(sugRec().mail || []), ...mine];
+}
+async function mailApi(body) {
+  const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return null;
+  const r = await fetch('/api/mail/route', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 429) return null; // this month's allowance is used up: carry on without Claude, try again later
+  if (!r.ok) throw new Error(j.error || 'Couldn’t read new email (' + r.status + ').');
+  if (!j.enabled) { S.mr.ai = false; return null; }
+  return j;
+}
+async function readMail(force) {
+  if (S.mode !== 'db' || S.mr.busy || S.g.state !== 'ok' || !G.hasToken()) return;
+  const r0 = readerRec();
+  if (!force && (Date.now() - (r0.at || 0) < MR.EVERY || Date.now() - (r0.scanning || 0) < 300000)) return;
+  S.mr.busy = true; S.mr.err = '';
+  // First time: carry over what the two old readers had already read, so nothing is read twice.
+  const first = !r0.at;
+  const seen = new Set([...(r0.seen || []), ...(first ? [...(finderRec()?.mail || []), ...(sugRec().mailSeen || [])] : [])]);
+  putReader(r0, { scanning: Date.now() }); // tells other devices a check is under way
+  const handled = [], found = [], bookings = [], cancelled = [];
   let stopped = false;
   try {
-    const seen = new Set(r0.mailSeen || []);
-    const mail = (await G.bookingMail(MAIL_JOBS_Q, (k) => seen.has(k), 25)).filter((m) => !m.cached).sort((a, b) => a.at - b.at).slice(-30);
-    const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const td = ymd(new Date()), up = (modOn('trips') ? trips() : []).filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
-    for (let i = 0; i < mail.length; i += 15) {
-      const part = mail.slice(i, i + 15);
-      const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
-      if (!res.ok) { stopped = true; break; } // out of AI reads this month, or Claude unavailable: try again later
-      const j = await res.json().catch(() => ({}));
-      if (!j.enabled) { S.sgAi = false; stopped = true; break; }
-      read.push(...(j.read || []));
-      const info = Object.fromEntries(part.map((m) => [m.id, m]));
-      const by = new Map();
-      for (const x of j.jobs || []) { if (!by.has(x.email)) by.set(x.email, []); if (by.get(x.email).length < 3) by.get(x.email).push({ text: x.text, date: x.date, time: x.time, trip: x.trip }); }
-      for (const [k, list] of by) found.push({ k, d: info[k]?.at ? ymd(new Date(info[k].at)) : td, subj: String(info[k]?.subject || '').slice(0, 120), url: info[k]?.url || '', s: list });
+    const on = modsOn(), td = ymd(new Date());
+    const skip = r0.skipAcc || [];
+    let mail = await G.newMail(MR.query(r0.at), (k) => seen.has(k), { skip });
+    if (first && on.has('trips')) { const ids = new Set(mail.map((m) => m.id)); mail = mail.concat((await G.newMail(TS.MAIL_QUERY, (k) => seen.has(k) || ids.has(k), { max: 40, skip }))); } // a year of booking emails, once
+    mail.sort((a, b) => a.at - b.at);
+    const { keep, skipped } = MR.freeFilter(mail, { muted: r0.muted });
+    handled.push(...skipped);
+    const info = Object.fromEntries(keep.map((m) => [m.id, { ...m, d: m.at ? ymd(new Date(m.at)) : td }]));
+    // Step 2: sort by sender, subject and preview with the cheapest model.
+    const todo = [];
+    for (let i = 0; i < keep.length && i < MR.MAX_SORT && S.mr.ai !== false; i += MR.SORT_BATCH) {
+      const part = keep.slice(i, i + MR.SORT_BATCH);
+      const j = await mailApi({ step: 'sort', emails: part.map((m) => ({ id: m.id, from: m.from, subject: m.subject, snippet: m.snippet })) });
+      if (!j) { stopped = true; break; }
+      const kind = Object.fromEntries((j.sorted || []).map((x) => [x.id, x.kind]));
+      for (const m of part) { if (MR.wanted(kind[m.id] || 'nothing', on)) todo.push({ ...m, kind: kind[m.id] }); else handled.push(m.id); }
     }
-  } catch (e) { stopped = true; } finally {
-    const r = sugRec(), old = ymd(addDays(new Date(), -45)), gone = ymd(addDays(new Date(), -7));
-    // Keep jobs until their deadline is a week gone, or six weeks for jobs with no date.
-    const keep = (r.mail || []).filter((m) => (m.s || []).some((x) => (x.date ? x.date >= gone : m.d >= old)));
-    put('events', { ...r, id: SUG_ID, type: 'suggester', title: 'Suggestions', mail: [...keep, ...found].slice(-200), mailSeen: [...new Set([...(r.mailSeen || []), ...read])].slice(-1500), mailAt: stopped && !read.length ? Date.now() - MAIL_JOBS_EVERY + 3600000 : Date.now(), mailScanning: 0 }); // after a hiccup, try again in an hour
-    S.mjBusy = false;
+    // Step 3: booking data the phone can read for free, then Claude for the rest, only modules that are on.
+    const full = [];
+    for (const m of todo.slice(0, MR.MAX_READ)) {
+      const body = await G.mailBody(m.id).catch((e) => { if (G.isExpired(e)) throw e; return null; });
+      if (!body) { handled.push(m.id); continue; }
+      if (m.kind === 'trip') {
+        const r = TS.bookingsFromData(TS.structuredData(body.html));
+        if (r.bookings.length || r.cancelled.length) { bookings.push(...r.bookings.map((b) => ({ ...b, src: 'mail', url: m.url }))); cancelled.push(...r.cancelled); handled.push(m.id); continue; }
+      }
+      full.push({ ...m, text: (TS.htmlToText(body.html) || body.text).slice(0, 8000) });
+    }
+    const upTrips = (on.has('trips') ? trips() : []).filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
+    for (let i = 0; i < full.length && !stopped; i += MR.READ_BATCH) {
+      const part = full.slice(i, i + MR.READ_BATCH);
+      const j = await mailApi({ step: 'read', today: td, modules: [...on], names: S.members.map((p) => p.name), trips: upTrips, emails: part.map((m) => ({ id: m.id, from: m.from, subject: m.subject, date: info[m.id].d, text: m.text })) });
+      if (!j) { stopped = true; break; }
+      handled.push(...(j.read || []));
+      const r = TS.bookingsFromAI(j.bookings || []);
+      bookings.push(...r.bookings.map((b) => ({ ...b, src: 'mail', url: info[b.email]?.url || '' }))); cancelled.push(...r.cancelled);
+      // A renewal with House off is still a job: keep the date as a to-do.
+      if (!on.has('house')) for (const h of j.house || []) j.todos.push({ email: h.email, text: 'Renew ' + (h.title || V.VCAT[h.cat]?.label || 'it'), date: h.date, time: '', who: h.who, school: false, trip: '' });
+      found.push(...MR.groupFound(j, info, { on, members: S.members, user: S.user?.id }));
+    }
+    if (todo.length > MR.MAX_READ || keep.length > MR.MAX_SORT) stopped = true; // more to do: come back soon
+  } catch (e) { stopped = true; S.mr.err = G.isExpired(e) ? '' : errText(e); }
+  finally {
+    const r = readerRec();
+    putReader(r, {
+      seen: [...new Set([...seen, ...(r.seen || []), ...handled])].slice(-3000),
+      found: [...MR.prune(r.found, new Date()), ...found].slice(-300),
+      at: stopped && !handled.length ? Date.now() - MR.EVERY + 3600000 : stopped ? Date.now() - MR.EVERY + 1800000 : Date.now(), // after a hiccup, or with more to read, try again soon
+      scanning: 0,
+    });
+    S.mr.busy = false;
+    if (bookings.length || cancelled.length) tripsFromMail(bookings, cancelled);
+    const n = found.reduce((a, m) => a + m.s.length, 0);
+    if (n) toast(n === 1 ? 'One new suggestion from your email.' : n + ' new suggestions from your email.');
+    render();
   }
 }
 
@@ -701,29 +765,29 @@ function tripWhen(t) {
 }
 /* ---------- trip finder: trips from booking emails and calendar events (see tripscan.js) ---------- */
 // New bookings are saved as trips by themselves, for the family to edit or delete like any other trip.
+// Bookings come from the calendar here, and from email through the email reader (readMail).
 // One shared record (kind events, type tripfinder) remembers, for the whole family:
 //   seen      booking keys already turned into (or added to) a trip. They are never added again, so a trip
 //             someone deleted, or a booking someone removed, stays gone.
-//   mail      email ids already read, so no device fetches or sends them to Claude again.
+//   mail      (old) email ids the trip finder read before the email reader took over; carried over once.
 //   bookings  the bookings found so far (upcoming ones), so a booking that arrives later (the flight home,
 //             a hotel) joins the trip it belongs to.
 //   at        when anyone last checked. Checks happen at most every few hours, and only read new emails.
 const FINDER_ID = 'trip-finder';
 const TF_EVERY = 6 * 3600000;
 const finderRec = () => S.events.find((e) => e.id === FINDER_ID);
-S.tf = { at: 0, busy: false, err: '', ai: null };
-if (!store.sb) S.tf.ai = false; // Claude reading needs the app's own server (signed-in mode)
+S.tf = { at: 0, busy: false, err: '' };
 const norm1 = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]+/g, '');
 const hash = (str) => { let h = 5381; for (const ch of String(str)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); };
 const BOOKING_FIELDS = ['key', 'kind', 'start', 'end', 'at', 'from', 'to', 'place', 'name', 'no', 'ref', 'line', 'travellers', 'who', 'src', 'url'];
 const slim = (b) => Object.fromEntries(BOOKING_FIELDS.filter((k) => b[k] !== undefined && b[k] !== '' && !(Array.isArray(b[k]) && !b[k].length)).map((k) => [k, b[k]]));
-async function aiRead(emails) {
-  const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return null;
-  const r = await fetch('/api/trips/read', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ emails }) });
-  const j = await r.json().catch(() => ({}));
-  if (r.status === 429) return null; // this month's AI reads are used up: carry on without Claude, try again later
-  if (!r.ok) throw new Error(j.error || 'Couldn’t read booking emails (' + r.status + ').');
-  return j;
+// Bookings the email reader found (readMail): kept in the finder's record, then turned into trips.
+function tripsFromMail(found, cancelled) {
+  const rec = finderRec() || {}, gone = new Set(cancelled);
+  const byKey = new Map((rec.bookings || []).map((b) => [b.key, b]));
+  for (const b of found) byKey.set(b.key, slim({ ...b, who: MR.whoIds(b.travellers, S.members) }));
+  put('events', { ...rec, id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', bookings: [...byKey.values()].filter((b) => !gone.has(b.key)).slice(-400) });
+  if (modOn('trips')) setTimeout(() => scanTrips(true), 500);
 }
 async function scanTrips(force) {
   if (S.tf.busy || S.g.state !== 'ok' || !G.hasToken() || S.mode === 'loading' || S.mode === 'auth' || S.mode === 'setup') return;
@@ -733,28 +797,7 @@ async function scanTrips(force) {
   S.tf.busy = true; S.tf.err = ''; if (S.view === 'trips') render();
   if (S.mode === 'db') put('events', { ...rec0, id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', scanning: Date.now() }); // tells other devices a check is under way
   try {
-    const mailDone = new Set(rec0.mail || []);
-    const mail = await G.bookingMail(TS.MAIL_QUERY, (k) => mailDone.has(k), 40);
-    const found = [], cancelled = [], read = [], waiting = [];
-    for (const m of mail) {
-      if (m.cached) continue;
-      const r = TS.bookingsFromData(TS.structuredData(m.html));
-      if (r.bookings.length || r.cancelled.length) { found.push(...r.bookings.map((b) => ({ ...b, src: 'mail', url: m.url }))); cancelled.push(...r.cancelled); read.push(m.id); }
-      else waiting.push(m);
-    }
-    // Emails without booking data: Claude reads each one once, in batches of ten (each batch is one AI read).
-    if (waiting.length && store.sb && S.tf.ai !== false) {
-      for (let i = 0; i < waiting.length && i < 30; i += 10) {
-        const part = waiting.slice(i, i + 10);
-        const j = await aiRead(part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 8000) })));
-        if (!j) break;
-        S.tf.ai = !!j.enabled; if (!j.enabled) break;
-        const r = TS.bookingsFromAI(j.bookings || []);
-        const url = Object.fromEntries(part.map((m) => [m.id, m.url]));
-        found.push(...r.bookings.map((b) => ({ ...b, src: 'mail', url: url[b.email] || '' }))); cancelled.push(...r.cancelled);
-        read.push(...part.map((m) => m.id));
-      }
-    }
+    const found = [], cancelled = []; // emails are read by the email reader (readMail), which adds its bookings to rec.bookings
     const today = new Date(), td = ymd(today), from = addDays(today, -14), to = addDays(today, 400);
     const cal = (await Promise.all(selectedCals().map(async (c) => { try { return TS.bookingsFromCalendar(await G.listEventsWide(c, from, to), c.summary, c.id); } catch (e) { if (G.isExpired(e)) throw e; return []; } }))).flat();
     // Who is travelling: names on the booking that match the family's first names, or the person a calendar belongs to.
@@ -778,7 +821,7 @@ async function scanTrips(force) {
       if (s.kind === 'new') { const t = TS.applySuggestion(s, () => 'trip-auto-' + hash(s.add[0].key)); t.auto = true; put('events', t); added.push(t.title); }
       else { put('events', TS.applySuggestion(s)); updated.push(s.trip.title); }
     }
-    put('events', { ...(finderRec() || rec), id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', seen: [...seen].slice(-2000), mail: [...new Set([...(rec.mail || []), ...read])].slice(-1000), bookings: stored, at: Date.now(), scanning: 0, dismissed: undefined });
+    put('events', { ...(finderRec() || rec), id: FINDER_ID, type: 'tripfinder', title: 'Trip finder', seen: [...seen].slice(-2000), bookings: stored, at: Date.now(), scanning: 0, dismissed: undefined });
     S.tf.at = Date.now();
     if (added.length || updated.length) toast([added.length ? 'New ' + (added.length > 1 ? 'trips' : 'trip') + ' from your bookings: ' + added.join(', ') + '.' : '', updated.length ? 'Bookings added to ' + updated.join(', ') + '.' : ''].filter(Boolean).join(' '));
   } catch (e) { S.tf.err = G.isExpired(e) ? '' : errText(e); }
@@ -978,11 +1021,28 @@ function gAccountsSettings() {
   if (!G.serverMode() || S.g.state === 'off') return '';
   const accs = G.getAccounts();
   let h = '<div class="sechead" style="margin-top:32px"><h2>Google accounts</h2></div><p class="note">Read only: the app can see calendars and email but never changes or sends anything. A family account is shared with everyone signed in to ' + esc(S.hh?.name || 'your family') + '. Your own accounts only show when you’re signed in.</p>';
-  if (accs.length) h += '<ul class="items panel gaccs">' + accs.map((a) => '<li class="it"><span class="tx" style="cursor:default">' + esc(a.email || 'Google account') + '<span class="sn">' + (a.shared ? 'Shared with the family' : 'Only you') + '</span></span><button class="btn small ghost" data-gdisconnect="' + esc(a.id) + '">Disconnect</button></li>').join('') + '</ul>';
+  const skip = readerRec().skipAcc || [];
+  if (accs.length) h += '<ul class="items panel gaccs">' + accs.map((a) => '<li class="it"><span class="tx" style="cursor:default">' + esc(a.email || 'Google account') + '<span class="sn">' + (a.shared ? 'Shared with the family' : 'Only you') + '</span>' +
+    (S.mode === 'db' ? '<label class="switch"><input type="checkbox" data-mailacc="' + esc(a.id) + '"' + (skip.includes(a.id) ? '' : ' checked') + '> Read its email for the assistant</label>' : '') + '</span><button class="btn small ghost" data-gdisconnect="' + esc(a.id) + '">Disconnect</button></li>').join('') + '</ul>';
   else if (S.g.state === 'loading') h += '<p class="empty">Checking…</p>';
   h += '<div class="acts" style="justify-content:flex-start"><button class="btn small ghost" data-gconnect="family">+ Family account</button><button class="btn small ghost" data-gconnect="own">+ My own account</button></div>';
   if (S.g.msg) h += '<p class="note err">' + esc(S.g.msg) + '</p>';
-  return h;
+  return h + mailReaderSettings();
+}
+// The email reader: when it last looked, and the senders the family muted.
+function mailReaderSettings() {
+  if (S.mode !== 'db' || !G.getAccounts().length) return '';
+  const r = readerRec(), muted = r.muted || [];
+  const when = r.at ? 'Last checked ' + esc(new Date(r.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })) + '. ' : '';
+  return '<div class="sechead" style="margin-top:24px"><h3>Email reader</h3></div><p class="note">The assistant reads new email every few hours: bookings become trips, and school dates, appointments, jobs and renewals are suggested for you to add with one tap. Newsletters are skipped and email text is never kept. ' + when +
+    (S.mr.busy ? 'Reading new email…' : '<button class="linkish" data-mrscan="1">Check now</button>') + '</p>' + (S.mr.err ? '<p class="note err">' + esc(S.mr.err) + '</p>' : '') +
+    (muted.length ? '<p class="note">Muted senders, never read:</p><ul class="items panel">' + muted.map((m) => '<li class="it"><span class="tx" style="cursor:default">' + esc(m) + '</span><button class="btn small ghost" data-mailunmute="' + esc(m) + '">Unmute</button></li>').join('') + '</ul>' : '');
+}
+function muteSender(addr, on) {
+  const r = readerRec(), set = new Set(r.muted || []);
+  if (on) set.add(addr); else set.delete(addr);
+  putReader(r, { muted: [...set].slice(-300) });
+  if (on) toast('Emails from ' + addr + ' won’t be read', () => muteSender(addr, false)); else toast('Emails from ' + addr + ' will be read again');
 }
 function calSettings() {
   const server = G.serverMode();
@@ -1345,7 +1405,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-mrscan],[data-mailmute],[data-mailunmute],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel]'); if (!t) return;
   if (t.dataset.famadd) { document.activeElement?.blur(); const used = new Set(S.members.map((m) => m.color)); S.members = [...S.members, { id: nextPersonId(), name: 'New person', color: COLOURS.find((c) => !used.has(c)) || COLOURS[S.members.length % COLOURS.length], role: '' }]; render(); const ins = $('view').querySelectorAll('#famForm input[name^=n]'); ins[ins.length - 1]?.select(); toast('Type their name, then press Save family.'); return; }
   if (t.dataset.famdel) { const gone = S.members.find((m) => m.id === t.dataset.famdel), before = S.members; if (!gone) return; document.activeElement?.blur(); saveMembers(S.members.filter((m) => m.id !== gone.id)); toast(gone.name + ' removed. Their diary entries and to-dos are kept for everyone.', () => saveMembers(before)); return; }
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
@@ -1380,7 +1440,10 @@ document.addEventListener('click', (e) => {
   if (t.dataset.tcat !== undefined) { S.todoCat = t.dataset.tcat; render(); return; }
   if (t.dataset.vnew !== undefined) { newVault(t.dataset.vnew); return; }
   if (t.dataset.vby) { S.vaultBy = t.dataset.vby; try { localStorage.setItem('fh-vaultby', S.vaultBy); } catch (x) {} render(); return; }
-  if (t.dataset.tfscan) { scanTrips(true); return; }
+  if (t.dataset.tfscan) { scanTrips(true); readMail(true); return; }
+  if (t.dataset.mrscan) { readMail(true); render(); return; }
+  if (t.dataset.mailmute) { muteSender(t.dataset.mailmute, true); return; }
+  if (t.dataset.mailunmute) { muteSender(t.dataset.mailunmute, false); return; }
   if (t.dataset.sugadd) { addSuggestion(t.dataset.sugadd); return; }
   if (t.dataset.sugno) { dismissSuggestion(t.dataset.sugno); return; }
   if (t.dataset.sugall !== undefined) { S.sugAll = !S.sugAll; render(); return; }
@@ -1406,6 +1469,7 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
+  if (t.dataset.mailacc) { const r = readerRec(), set = new Set(r.skipAcc || []); if (t.checked) set.delete(t.dataset.mailacc); else set.add(t.dataset.mailacc); putReader(r, { skipAcc: [...set] }); toast(t.checked ? 'The assistant will read this account’s email' : 'This account’s email won’t be read'); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
   if (t.dataset.autogroc) { put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', autoGroc: t.checked }); toast(t.checked ? 'Planned recipes will add their ingredients' : 'Groceries will only change when you add things'); return; }
   if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
