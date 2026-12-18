@@ -10,6 +10,7 @@ import { evIcon } from './evicons.js';
 import * as GR from './groceries.js';
 import * as M from './modules.js';
 import * as P from './projects.js';
+import * as J from './journeys.js';
 
 // No family's names live in the code. Try-it-out mode starts with one person; a new family starts with
 // the person who set it up, and everyone else is added on the Family tab.
@@ -1201,7 +1202,7 @@ document.addEventListener('visibilitychange', applyWake);
 // Each grown-up's briefing for the day is kept in another (type homebrief), so it's written once a day per
 // person, whichever device they open. Which family member a login is: members[].login holds the login's id.
 const HOMESET_ID = 'home-settings', BRIEF_ID = 'home-brief';
-const BRIEF_V = 2; // raise to have today's briefings written again after a change to the facts or the prompt
+const BRIEF_V = 3; // raise to have today's briefings written again after a change to the facts or the prompt
 const homeSet = () => S.events.find((e) => e.id === HOMESET_ID) || {};
 const briefRec = () => S.events.find((e) => e.id === BRIEF_ID) || {};
 S.wx = { state: 'idle', key: '', data: null };
@@ -1237,6 +1238,8 @@ const homeCtx = () => ({
   usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
   vaultAhead: () => vaultVisible().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
+  // Who is away on a trip that day (after the day they leave). A trip with nobody named is the whole family.
+  awayOn: (k) => new Set(trips().filter((t) => t.date < k && k <= tripEnd(t)).flatMap((t) => (whoArr(t).length ? whoArr(t) : S.members.map((m) => m.id)))),
 });
 const WXI = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -1287,55 +1290,153 @@ function tripHTML() {
     '<div class="hprog"><div><span class="meta">Bookings</span><b>' + (t.bookings ? 'Saved' : 'None yet') + '</b>' + bar(t.bookings ? 1 : 0, 1) + '</div><div><span class="meta">To-dos</span><b>' + todos.filter((x) => x.done).length + ' of ' + todos.length + '</b>' + bar(todos.filter((x) => x.done).length, todos.length) + '</div><div><span class="meta">Packing</span><b>' + pack.filter((x) => x.done).length + ' of ' + pack.length + '</b>' + bar(pack.filter((x) => x.done).length, pack.length) + '</div></div>' +
     (next ? '<p class="hnext"><b>Next:</b> ' + esc(next.text) + (next.due ? ' · ' + esc(fmtD(next.due)) : '') + '</p>' : !todos.length ? '<p class="hnext">No trip to-dos yet. <a href="#trips">See what’s often needed</a></p>' : '') + '</section>';
 }
+/* ---------- getting to the airport (see journeys.js) ---------- */
+// One shared record (kind events, type journeys) keeps how the family chose to get to each flight:
+// plans[flight key] = {how, by, ev (diary event id), todo (to-do id), at}. "It's sorted" uses the suggestions' done keys.
+const JRN_ID = 'journeys';
+const jRec = () => S.events.find((e) => e.id === JRN_ID) || {};
+let hfMemo = { at: 0, v: [] };
+function homeFlights() {
+  if (Date.now() - hfMemo.at < 1000) return hfMemo.v; // asked for several times in one render
+  const d0 = todayStart(), today = eventsOn(d0).map((e) => ({ ...e, who: whoArr(e) }));
+  const finder = finderRec()?.bookings || [];
+  hfMemo = { at: Date.now(), v: J.homeFlights({ bookings: finder, diary: today.concat(diaryOcc()), trips: trips(), home: homeSet().town || null, today: new Date() }) };
+  return hfMemo.v;
+}
+// "you", or names: "Ania, Eli and Avi", "you and Eli". Nobody named means the whole family.
+function travellers(f, me) {
+  const ms = f.who.map(mem).filter(Boolean); if (!ms.length) return { ms: S.members, words: 'everyone', you: !!me };
+  const you = !!me && ms.some((m) => m.id === me.id), names = ms.filter((m) => !me || m.id !== me.id).map((m) => m.name);
+  return { ms, you, words: H.list(you ? ['you', ...names] : names) };
+}
+function journeyAdvice(f, me) {
+  const tr = travellers(f, me), going = new Set(tr.ms.map((m) => m.id));
+  // Who can't drive: anyone already away by then, or flying out earlier the same day.
+  const away = new Set([...homeCtx().awayOn(f.date), ...homeFlights().filter((g) => g.date === f.date && g.time < f.time).flatMap((g) => (g.who.length ? g.who : S.members.map((m) => m.id)))]);
+  const home = S.members.filter((m) => !H.isKid(m) && !going.has(m.id) && !away.has(m.id)).sort((a, b) => (me && b.id === me.id) - (me && a.id === me.id));
+  const t = tripById(f.tripId), nights = t ? Math.round((parse(tripEnd(t)) - parse(f.date)) / 864e5) : null;
+  return { tr, home, rec: J.recommend(f, { going: tr.ms, home, nights, isKid: H.isKid }) };
+}
+const jKey = (f) => 'home:jrny:' + f.key;
+// A plan counts while its diary entry is still there: delete the entry and the question comes back.
+const jPlans = () => Object.fromEntries(Object.entries(jRec().plans || {}).filter(([, p]) => S.events.some((e) => e.id === p.ev)));
+function journeysToPlan(maxDays) {
+  const now = new Date(), done = new Set(sugRec().done || []), plans = jPlans();
+  return homeFlights().filter((f) => !plans[f.key] && !done.has(jKey(f)) && !J.departed(f.leave || f, now) && Math.round((parse(f.date) - todayStart()) / 864e5) <= maxDays);
+}
+const howLabel = (how, by) => (how === 'lift' ? (mem(by)?.name || 'Someone') + ' drives them' : J.HOW[how].label);
+function journeyCard(f) {
+  const me = meMember(), { tr, home, rec } = journeyAdvice(f, me), when = f.date === ymd(new Date()) ? 'Today' : f.date === ymd(addDays(new Date(), 1)) ? 'Tomorrow' : fmtD(f.date);
+  const btn = (how, by, label) => '<button class="btn small' + (rec.how === how && (how !== 'lift' || rec.by === by) ? '' : ' ghost') + '" data-jhow="' + esc(f.key) + '" data-how="' + how + '"' + (by ? ' data-by="' + esc(by) + '"' : '') + '>' + esc(label) + '</button>';
+  const opts = [...home.map((m) => btn('lift', m.id, (me && m.id === me.id ? 'I’ll' : m.name) + ' drive' + (me && m.id === me.id ? '' : 's'))), btn('drive', '', 'Drive and park'), btn('taxi', '', 'Taxi'), btn('train', '', 'Train or coach')];
+  const timing = 'Flight ' + fmtT(f.time) + (f.no ? ' (' + f.no + ')' : '') + '. Be at ' + J.airportName(f) + ' by ' + fmtT(f.arrive.time) + (f.beThere === 180 ? ' for a long-haul flight' : '') + '.' +
+    (f.leave ? ' It’s about ' + J.dur(f.travel) + ' by car from home, so leave by ' + fmtT(f.leave.time) + (f.leave.date !== f.date ? ' the day before' : '') + '.' : f.airport ? '' : ' Add your home town in Family to get a leave-by time.');
+  return '<section class="sec panel hclash hjrny"><p class="hsrc">' + svgI('<path d="M2 16l20-6-20-6 3 6-3 6z"/><path d="M5 10h8"/>', 15) + 'Getting to the airport · ' + esc(when) + '</p>' +
+    '<h3>How ' + (tr.you && tr.words === 'you' ? 'are you' : 'are ' + esc(tr.words)) + ' getting to ' + esc(J.airportName(f)) + (f.to ? ' for the flight to ' + esc(f.to) : '') + '?</h3>' +
+    '<p class="note">' + esc(timing) + ' <a href="' + esc(J.mapsLink(f, 'driving')) + '" target="_blank" rel="noopener">Driving route</a> · <a href="' + esc(J.mapsLink(f, 'transit')) + '" target="_blank" rel="noopener">Public transport</a></p>' +
+    '<p class="hrec"><b>Suggested: ' + esc(rec.how === 'lift' ? (me && rec.by === me.id ? 'you drive them' : howLabel('lift', rec.by)) : J.HOW[rec.how].label.toLowerCase()) + '.</b> ' + esc(rec.why) + '</p>' +
+    '<div class="acts">' + opts.join('') + '<button class="btn small ghost" data-sugno="' + esc(jKey(f)) + '">It’s sorted</button></div></section>';
+}
+// Choosing puts the journey in the diary (and a to-do to book parking, a taxi or tickets), all undoable.
+function planJourney(key, how, by) {
+  const f = homeFlights().find((x) => x.key === key); if (!f) return;
+  const me = meMember(), tr = travellers(f, null), names = H.list(tr.ms.map((m) => m.name)), ap = J.airportName(f);
+  const start = f.leave || f.arrive, mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  const back = how === 'lift' && f.leave && f.travel ? mins(f.leave.time) + 2 * f.travel : null;
+  const ev = { id: uid(), jrny: key, title: how === 'lift' ? 'Drive ' + (tr.words === 'everyone' ? 'everyone' : names) + ' to ' + ap : (f.leave ? 'Leave for ' : 'Be at ') + ap + ' (' + J.flightName(f).trim() + ')', date: start.date, time: start.time,
+    end: back != null && back < 1440 ? pad(Math.floor(back / 60)) + ':' + pad(back % 60) : f.leave ? f.arrive.time : '', who: [...new Set([...(how === 'lift' && by ? [by] : []), ...f.who])], repeat: 'none',
+    notes: howLabel(how, by) + '. Flight ' + fmtT(f.time) + ', be at ' + ap + ' by ' + fmtT(f.arrive.time) + '.' };
+  const h = J.HOW[how], due = h.todo ? (() => { const d = ymd(addDays(parse(f.date), -h.lead)), td = ymd(new Date()); return d < td ? td : d; })() : '';
+  const todo = h.todo ? { id: uid(), text: h.todo(f), list: f.tripId ? 'Trip' : 'Home', due, time: '', who: me && !H.isKid(me) ? [me.id] : [], done: false, created: Date.now(), ...(f.tripId ? { trip: f.tripId } : {}) } : null;
+  const r0 = jRec();
+  put('events', ev); if (todo) put('todos', todo);
+  put('events', { ...r0, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans: { ...(r0.plans || {}), [key]: { how, by: by || '', ev: ev.id, todo: todo ? todo.id : '', at: Date.now() } } });
+  toast('In the diary: ' + ev.title + ', ' + fmtD(ev.date) + ' ' + fmtT(ev.time) + (todo ? '. To-do added: ' + todo.text : ''), () => {
+    del('events', ev.id, true); if (todo) del('todos', todo.id, true);
+    const r = jRec(), plans = { ...(r.plans || {}) }; delete plans[key]; put('events', { ...r, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans });
+  });
+}
+// The briefing's view of each flight: what's planned, or that nothing is yet.
+function journeyFacts(day, me) {
+  const now = new Date(), plans = jPlans(), out = [], gone = [];
+  for (const f of homeFlights()) {
+    if (J.departed(f, now)) { if (f.no) gone.push(f.no.replace(/\s/g, '')); continue; }
+    const n = Math.round((parse(f.date) - todayStart()) / 864e5), p = plans[f.key], tr = travellers(f, me);
+    const base = 'Flight ' + J.flightName(f).trim() + ' from ' + J.airportName(f) + ' at ' + fmtT(f.time) + ' (travelling: ' + tr.words + ')';
+    if (p) { if (n <= 2) out.push('[' + day(f.date) + '] ' + base + '. Getting there: ' + howLabel(p.how, p.by).replace(/ them$/, '') + (f.leave ? ', leave home by ' + fmtT(f.leave.time) : ', be at the airport by ' + fmtT(f.arrive.time)) + '.'); continue; }
+    if (n > NEEDS_DAYS) continue;
+    if (J.departed(f.leave || f.arrive, now)) { out.push('[' + day(f.date) + '] ' + base + '. It is past the time to leave home, so they should already be on the way or at the airport.'); continue; }
+    const { rec } = journeyAdvice(f, me), by = rec.how === 'lift' ? (me && rec.by === me.id ? 'you drive them' : (mem(rec.by)?.name || 'someone at home') + ' drives them') : J.HOW[rec.how].label.toLowerCase();
+    out.push('[' + day(f.date) + '] ' + base + '. NOT PLANNED YET: how ' + (tr.words === 'you' ? 'you get' : 'they get') + ' to the airport' + (f.leave ? ' (leave home by about ' + fmtT(f.leave.time) + ')' : '') + '. Suggestion: ' + by + '. ' + rec.why);
+  }
+  return { lines: out.slice(0, 4), gone };
+}
+const NEEDS_DAYS = J.NEEDS_YOU;
 // The facts the briefing is written from, plain and short. The same facts make the plain version.
-function briefFacts(me, clashes, due, sugs, look) {
-  const d = todayStart(), td = ymd(d), evs = eventsOn(d), we = d.getDay() === 0 || d.getDay() === 6;
-  const nowM = new Date().getHours() * 60 + new Date().getMinutes(), left = evs.filter((e) => !e.time || (+e.time.slice(0, 2) * 60 + +e.time.slice(3, 5)) >= nowM - 30);
+// From 4 pm the briefing is the evening one: the rest of tonight, then tomorrow, so it's ready for the morning.
+const briefSlot = () => (new Date().getHours() >= 16 ? 'eve' : 'day');
+function briefFacts(me, clashes, due, sugs, look, jCount = 0) {
+  const d = todayStart(), td = ymd(d), evs = eventsOn(d), we = d.getDay() === 0 || d.getDay() === 6, eve = briefSlot() === 'eve';
+  const nowM = new Date().getHours() * 60 + new Date().getMinutes(), endM = (e) => (e.end ? +e.end.slice(0, 2) * 60 + +e.end.slice(3, 5) : +e.time.slice(0, 2) * 60 + +e.time.slice(3, 5) + 30);
+  // Only what's still to come: a flight that left this morning is no use in an evening briefing.
+  const left = evs.filter((e) => !e.time || endM(e) > nowM);
   const mine = (me ? left.filter((e) => whoArr(e).includes(me.id)) : left).map((e) => ({ title: e.title, time: e.time ? fmtT(e.time) : '' }));
   const bt = breakTag(d), hasTerms = modOn('school') && breaks().length > 0;
   const dayType = bt ? 'No school today (' + bt + ').' : we ? '' : hasTerms ? 'A school day.' : '';
   const t = nextTrip(); let trip = '';
   if (t) { const n = Math.round((parse(t.date) - d) / 864e5); if (n >= 0 && n <= 30) { const pack = S.todos.filter((x) => x.trip === t.id && isPack(x)); trip = t.title + ' is ' + tripWhen(t) + (n <= 7 && n > 0 && !pack.some((x) => x.done) ? ', and packing hasn’t started' : ''); } }
   const wx = S.wx.data ? H.weatherSummary(S.wx.data, fmtT) : null, tips = S.wx.data ? H.wearTips(S.wx.data, homeCtx()) : [];
-  const who = (e) => { const a = whoArr(e).map(mem).filter(Boolean).map((m) => m.name); return a.length ? a.join(', ') : 'everyone'; };
+  // Whose each thing is, from the reader's side: "you", names, or the whole family when nobody is named.
+  const who = (e) => { const a = whoArr(e); if (!a.length) return 'family'; return a.map((id) => (me && id === me.id ? 'you' : mem(id)?.name)).filter(Boolean).join(', '); };
   // Every fact carries its own day, worked out on this device in the family's own time zone, so the
   // briefing can't move something to the wrong day. (The first version sent suggestions without a date,
   // and Claude took a Monday pick-up to be today.)
   const tm = ymd(addDays(d, 1));
   const day = (k) => { if (!k) return 'no date'; const n = Math.round((parse(k) - d) / 864e5), nm = DOW[parse(k).getDay()] + ' ' + fmtDL(k); return k === td ? 'TODAY, ' + nm : k === tm ? 'tomorrow, ' + nm : n < 0 ? nm + ', ' + -n + (n === -1 ? ' day ago' : ' days ago') : nm + ', in ' + n + ' days'; };
+  const jf = journeyFacts(day, me);
+  // Flights are told through the journey facts (with who's really travelling), so diary copies are left out,
+  // and so is anything about a flight that has already gone (like checking in for it).
+  const flightTimes = new Set(homeFlights().map((f) => f.date + ' ' + f.time));
+  const diary = (k, list) => list.filter((e) => !flightTimes.has(k + ' ' + e.time) && e.type !== 'trip').map((e) => '[' + day(k) + '] Diary: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')');
+  const goneRe = jf.gone.length ? new RegExp('\\b(' + jf.gone.map((n) => n.slice(0, 2) + '\\s?' + n.slice(2)).join('|') + ')\\b', 'i') : null;
+  const away = homeCtx().awayOn(eve ? tm : td), awayNames = S.members.filter((m) => away.has(m.id)).map((m) => (me && m.id === me.id ? 'you' : m.name));
   const lines = [
     'Today is ' + DOW[d.getDay()] + ' ' + fmtDL(td, true) + '. Tomorrow is ' + DOW[parse(tm).getDay()] + ' ' + fmtDL(tm) + '. ' + (dayType || (we ? 'Weekend.' : '')),
-    wx ? '[' + day(td) + '] Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
+    awayNames.length ? '[' + day(eve ? tm : td) + '] Away on a trip: ' + H.list(awayNames) + '.' : '',
+    wx && !eve ? '[' + day(td) + '] Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
     ...tips.map((r) => '[' + day(H.wearDay() ? tm : td) + '] What to wear: ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
-    ...evs.map((e) => '[' + day(td) + '] Diary: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')'),
+    ...jf.lines,
+    ...diary(td, left),
+    ...(eve ? diary(tm, eventsOn(addDays(d, 1))) : []),
     ...clashes.map((c) => '[' + day(c.date) + '] Clash: ' + c.kidNames.join(' and ') + ' has ' + c.e.title + ' at ' + fmtT(c.e.time) + ' but ' + c.busy.map(({ g, b }) => g.name + ' has ' + b.title).join(' and ') + '.'),
     ...due.slice(0, 5).map((x) => '[' + day(x.due) + '] To-do ' + (x.due < td ? 'overdue' : 'due') + ': ' + x.text + ' (' + who(x) + ')'),
-    ...sugs.slice(0, 4).map((s) => '[' + day(s.date) + '] Suggested to-do: ' + s.text + (s.on && s.on !== s.date ? ' (the event itself is ' + day(s.on) + ')' : '')),
+    ...sugs.filter((s) => !(goneRe && goneRe.test(s.text + ' ' + (s.why || '')))).slice(0, 4).map((s) => '[' + day(s.date) + '] Suggested to-do: ' + s.text + (s.on && s.on !== s.date ? ' (the event itself is ' + day(s.on) + ')' : '')),
     trip ? '[' + day(t.date) + '] Trip: ' + trip + '.' : '',
     packedOn(parse(tm)).length ? '[' + day(tm) + '] Packed lunch needed for ' + packedOn(parse(tm)).map((m) => m.name).join(' and ') + '.' : '',
     ...projects().filter((p) => !p.done && p.target && p.target <= ymd(addDays(d, 30))).map((p) => { const pr = P.progress(p, S.todos); return '[' + day(p.target) + '] Project target: ' + p.title + ', ' + pr.done + ' of ' + pr.total + ' to-dos done.'; }),
     ...projectLook().slice(0, 2).map((g) => '[' + day(ymd(d)) + '] Project needs a decision: ' + g.title + '. ' + g.sub),
     ...look.slice(0, 4).map((x) => '[' + day(x.sort) + '] Further ahead: ' + x.title + (x.when && !/^\d/.test(x.when) ? ' (' + x.when + ')' : '')),
   ].filter(Boolean);
-  return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length, trip, lines };
+  return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length + jCount, trip, lines };
 }
 let briefBusy = false;
 async function maybeBrief(me, f) {
   if (S.mode !== 'db' || !me || H.isKid(me) || S.briefAi === false || briefBusy || new Date().getHours() < 5) return;
   if (S.g.state === 'loading' || S.wx.state === 'loading') return; // wait until the diary and weather are in
   const r0 = briefRec(), td = ymd(new Date());
-  if ((r0.b?.[me.id]?.d === td && r0.b[me.id].v === BRIEF_V) || Date.now() - (r0.asking?.[me.id] || 0) < 600000) return;
+  const slot = briefSlot();
+  if ((r0.b?.[me.id]?.d === td && r0.b[me.id].v === BRIEF_V && r0.b[me.id].slot === slot) || Date.now() - (r0.asking?.[me.id] || 0) < 600000) return;
   briefBusy = true;
   put('events', { ...r0, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', asking: { ...(r0.asking || {}), [me.id]: Date.now() } });
   try {
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), facts: f.lines }) });
+    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), minute: new Date().getMinutes(), slot, facts: f.lines }) });
     if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the plain briefing stays
     const j = await res.json().catch(() => ({}));
     if (!j.enabled) { S.briefAi = false; return; }
     if (!j.text) return;
     const r = briefRec();
-    put('events', { ...r, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', b: { ...(r.b || {}), [me.id]: { d: td, v: BRIEF_V, text: String(j.text).slice(0, 600), at: Date.now() } } });
+    put('events', { ...r, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', b: { ...(r.b || {}), [me.id]: { d: td, v: BRIEF_V, slot, text: String(j.text).slice(0, 600), at: Date.now() } } });
   } catch (e) { /* the plain briefing stays */ } finally { briefBusy = false; }
 }
 function vHome() {
@@ -1346,15 +1447,17 @@ function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const clashes = H.findClashes(ctx), look = H.lookAhead(ctx).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort));
+  const clashes = H.findClashes(ctx), jrny = journeysToPlan(J.PLAN_AHEAD), jSoon = jrny.filter((f) => Math.round((parse(f.date) - d) / 864e5) <= J.NEEDS_YOU);
+  const look = jrny.filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; })
+    .concat(H.lookAhead(ctx)).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, 6);
   const due = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
-  const f = briefFacts(me, clashes, due, sugs, look);
-  const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V;
+  const f = briefFacts(me, clashes, due, sugs, look, jSoon.length);
+  const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V && saved.slot === briefSlot();
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   const evs = eventsOn(d), dinner = mealName(mealOn(d)), dueToday = due.length;
   const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '">' + face(m) + esc(m.name) + '</button>').join('') + '</div></div>' : '';
-  const needs = clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
+  const needs = jSoon.map(journeyCard).join('') + clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
   return '<div class="home">' +
     '<div class="hhero"><div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
     '<section class="panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos and the modules you use') + '</p>' + pick + '</section></div>' +
@@ -1535,7 +1638,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
   if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
   if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
   if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
@@ -1544,6 +1647,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.famadd) { document.activeElement?.blur(); const used = new Set(S.members.map((m) => m.color)); S.members = [...S.members, { id: nextPersonId(), name: 'New person', color: COLOURS.find((c) => !used.has(c)) || COLOURS[S.members.length % COLOURS.length], role: '' }]; render(); const ins = $('view').querySelectorAll('#famForm input[name^=n]'); ins[ins.length - 1]?.select(); toast('Type their name, then press Save family.'); return; }
   if (t.dataset.famdel) { const gone = S.members.find((m) => m.id === t.dataset.famdel), before = S.members; if (!gone) return; document.activeElement?.blur(); saveMembers(S.members.filter((m) => m.id !== gone.id)); toast(gone.name + ' removed. Their diary entries and to-dos are kept for everyone.', () => saveMembers(before)); return; }
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
+  if (t.dataset.jhow) { planJourney(t.dataset.jhow, t.dataset.how, t.dataset.by || ''); return; }
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
   if (t.dataset.totown) { e.preventDefault(); location.hash = '#family'; setTimeout(() => { $('hometown')?.scrollIntoView({ block: 'start' }); $('view').querySelector('.townForm input')?.focus({ preventScroll: true }); }, 50); return; }

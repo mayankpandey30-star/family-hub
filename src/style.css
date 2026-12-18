@@ -673,3 +673,5 @@ form.add:not(.townForm):focus-within>input:first-child,form.add:not(.townForm):h
 .lunchrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}
 .lunchrow .wlab{margin-right:4px}
 .wd.meal h3 .htag{margin-left:6px}
+
+.hrec{margin:8px 0 0;font-size:14px}
