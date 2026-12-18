@@ -165,7 +165,7 @@ export function lookAhead(ctx) {
   for (const { v, st } of ctx.vaultAhead()) {
     if (st.state === 'act' || st.state === 'expired' || st.days < 4 || st.days > 60) continue;
     const t = ctx.tripOn(st.next);
-    out.push({ key: 'home:v:' + v.id + ':' + st.next, when: ctx.fmtShort(st.next), sort: st.next, title: ctx.vName(v) + (ctx.isCelebration(v) ? '' : t ? ' while you’re away' : ''), sub: ctx.vDetail(v, st) + (t && !ctx.isCelebration(v) ? '. That’s during the ' + t.title + ' trip.' : ''), href: '#vault' });
+    out.push({ key: 'home:v:' + v.id + ':' + st.next, when: ctx.fmtShort(st.next), sort: st.next, title: ctx.vName(v) + (ctx.isCelebration(v) ? '' : t ? ' while you’re away' : ''), sub: ctx.vDetail(v, st) + (t && !ctx.isCelebration(v) ? '. That’s during the ' + t.title + ' trip.' : ''), href: ctx.isCelebration(v) ? '#family' : '#house' });
   }
   // Passports that run out soon after a trip: many countries want 3 to 6 months left.
   for (const t of ctx.trips().filter((x) => ctx.tripEnd(x) >= td)) {
@@ -174,7 +174,7 @@ export function lookAhead(ctx) {
       if (v.cat !== 'passport' || !st.next) continue;
       if (who.length && ctx.whoArr(v).length && !ctx.whoArr(v).some((id) => who.includes(id))) continue;
       if (st.next < ymd(addDays(parse(ctx.tripEnd(t)), 183)))
-        out.push({ key: 'home:pp:' + v.id + ':' + t.id, when: ctx.fmtShort(t.date), sort: t.date, title: 'Check ' + ctx.vName(v) + ' for ' + t.title, sub: 'It runs out ' + ctx.fmtShort(st.next) + '. Some countries want 3 to 6 months left on a passport.', href: '#vault' });
+        out.push({ key: 'home:pp:' + v.id + ':' + t.id, when: ctx.fmtShort(t.date), sort: t.date, title: 'Check ' + ctx.vName(v) + ' for ' + t.title, sub: 'It runs out ' + ctx.fmtShort(st.next) + '. Some countries want 3 to 6 months left on a passport.', href: '#house' });
     }
   }
   return out.filter((x) => !ctx.done.has(x.key)).sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, 6);

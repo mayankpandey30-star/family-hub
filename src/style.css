@@ -492,3 +492,6 @@ body.signed-out .tabbar,body.signed-out .fab,body.boardmode .tabbar,body.boardmo
 .mods .meta{white-space:nowrap}
 .mods .switch{min-height:0}
 .famdel{margin-left:auto}
+/* Planner: Diary, Week, To-dos and Board view */
+.ptabs{margin:0 0 14px;flex-wrap:wrap}
+.ptabs a{text-decoration:none}
