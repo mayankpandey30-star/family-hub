@@ -505,3 +505,9 @@ a.panel.proj:hover{border-color:var(--line2,var(--line))}
 .hproj .hbar{max-width:220px}
 .pnotes{white-space:pre-wrap;margin:6px 0 0}
 #addPTodo{margin:0 0 14px}
+/* links between modules */
+.mpack{font-size:12px;color:var(--mute);margin:-4px 0 6px}
+.wpack{display:block;font-size:12px;color:var(--mute);margin-top:4px}
+.lunchrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}
+.lunchrow .wlab{margin-right:4px}
+.wd.meal h3 .htag{margin-left:6px}
