@@ -486,3 +486,9 @@ body.homeview .top{display:none}
 }
 body.signed-out .tabbar,body.signed-out .fab,body.boardmode .tabbar,body.boardmode .fab,body.boardmode .moresheet{display:none!important}
 .townForm>:first-child{grid-column:auto!important}.townForm{margin-bottom:0}
+/* Family > Modules */
+.mods .it.mod{align-items:center;gap:12px;padding:12px 16px}
+.mods .it.soon .tx{opacity:.6}
+.mods .meta{white-space:nowrap}
+.mods .switch{min-height:0}
+.famdel{margin-left:auto}

@@ -61,7 +61,7 @@ export function setupQuickAdd(app) {
   dlg.innerHTML = '<div class="qa">' +
     '<div class="qahead"><h2 id="qaTitle">Add anything</h2><button type="button" class="x" id="qaClose" aria-label="Close">×</button></div>' +
     '<p class="note">Paste a message or email, add a screenshot, photo or PDF, or speak. Claude suggests what to add, and nothing is saved until you tap Add.</p>' +
-    '<div class="qadrop" id="qaDrop"><textarea id="qaText" rows="5" aria-label="What to add" placeholder="Paste or type here, for example “Avi’s football moves to Thursdays 5pm from next week, bring £3 for the kit”"></textarea><div class="qafiles" id="qaFiles"></div></div>' +
+    '<div class="qadrop" id="qaDrop"><textarea id="qaText" rows="5" aria-label="What to add" placeholder="Paste or type here, for example “Football moves to Thursdays 5pm from next week, bring £3 for the kit”"></textarea><div class="qafiles" id="qaFiles"></div></div>' +
     '<div class="qaacts"><label class="btn small ghost" tabindex="0" id="qaPick"><input type="file" id="qaFile" multiple accept="image/*,application/pdf,.pdf,.eml,message/rfc822,.txt,text/plain" hidden>Add picture or file</label>' +
     (SR ? '<button type="button" class="btn small ghost" id="qaMic" aria-pressed="false">Speak</button>' : '') +
     '<span class="qaspace"></span><button type="button" class="linkish" id="qaClear">Clear</button><button type="button" class="btn" id="qaGo">Read it</button></div>' +
@@ -225,7 +225,9 @@ export function setupQuickAdd(app) {
       if (r.status === 413) throw new Error('That’s too big to send. Try fewer or smaller pictures.');
       if (!r.ok) throw new Error(j.error || 'Couldn’t read that just now (' + r.status + ').');
       if (j.enabled === false) throw new Error('Claude reading isn’t switched on for this app yet. It needs ANTHROPIC_API_KEY in Vercel (SETUP.md explains).');
-      Q.result = { summary: j.summary || '', cards: (j.items || []).map((it) => ({ it, state: 'new' })) };
+      // Leave out what belongs to a module the family has switched off (Family > Modules).
+      const all = j.items || [], keep = all.filter((it) => !app.kindOn || app.kindOn(it.kind)), off = all.length - keep.length;
+      Q.result = { summary: (j.summary || '') + (off ? (j.summary ? ' ' : '') + (off === 1 ? '1 thing was' : off + ' things were') + ' left out because its module is switched off in Family.' : ''), cards: keep.map((it) => ({ it, state: 'new' })) };
     } catch (e) { Q.err = String(e.message || e); }
     finally { Q.busy = false; draw(); }
   }

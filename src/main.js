@@ -7,8 +7,15 @@ import * as V from './vault.js';
 import * as H from './home.js';
 import * as PK from './packing.js';
 import * as GR from './groceries.js';
+import * as M from './modules.js';
 
-const DEF_MEMBERS = [{ id: 'p1', name: 'Mayank', color: '#2f6fde', role: 'Dad' }, { id: 'p2', name: 'Ania', color: '#d6336c', role: 'Mum' }, { id: 'p3', name: 'Eli', color: '#0f9b8e', role: 'Daughter' }, { id: 'p4', name: 'Avi', color: '#e8780c', role: 'Son' }];
+// No family's names live in the code. Try-it-out mode starts with one person; a new family starts with
+// the person who set it up, and everyone else is added on the Family tab.
+const COLOURS = ['#2f6fde', '#d6336c', '#0f9b8e', '#e8780c', '#7a4fd6', '#c2410c', '#0e7490', '#4d7c0f'];
+const DEF_MEMBERS = [{ id: 'p1', name: 'Me', color: COLOURS[0], role: '' }];
+// A first name from a sign-in email, such as "sam.lee@…" → "Sam". Only a starting point: it can be changed.
+const nameFromEmail = (e) => { const w = String(e || '').split('@')[0].split(/[^A-Za-z]+/).find((x) => x.length > 1); return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : 'Me'; };
+const nextPersonId = () => { let n = 1; while (S.members.some((m) => m.id === 'p' + n)) n++; return 'p' + n; };
 // To-do lists. Groceries used to be one of them; grocery items are still todos with list 'Groceries' (so
 // nothing had to move in the database), but they now live on the Meals tab, not in To-dos.
 const LISTS = ['Home', 'School', 'Errands'];
@@ -183,7 +190,7 @@ async function refreshGoogle() {
     S.g = { state: 'ok' }; render();
     setTimeout(askClaudeForSuggestions, 4000);
     setTimeout(scanMailJobs, 9000);
-    setTimeout(scanTrips, 1500); // at most every few hours for the whole family, and only new emails
+    setTimeout(() => { if (modOn('trips')) scanTrips(); }, 1500); // at most every few hours for the whole family, and only new emails
     clearInterval(gTimer); gTimer = setInterval(refreshGoogle, 600000);
   } catch (e) { gFail(e); } finally { gBusy = false; }
 }
@@ -245,7 +252,7 @@ const breaks = () => (termsRec()?.breaks || []).filter((b) => b && b.start).map(
 const breakOn = (d) => { const k = ymd(d); return breaks().find((b) => b.start <= k && k <= b.end); };
 const isSchoolRepeat = (e) => e.repeat === 'schoolday' || e.repeat === 'termweekly';
 function saveBreaks(list) { put('events', { ...(termsRec() || {}), id: TERM_ID, type: 'terms', title: 'School term dates', breaks: list }); }
-function breakTag(d) { const b = breakOn(d); return b ? (b.start === b.end ? b.name || 'No school' : (b.name || 'School holiday')) : ''; }
+function breakTag(d) { if (!modOn('school')) return ''; const b = breakOn(d); return b ? (b.start === b.end ? b.name || 'No school' : (b.name || 'School holiday')) : ''; }
 
 function occurs(e, d) {
   if (e.type && e.type !== 'trip') return false;
@@ -314,7 +321,7 @@ function vToday() {
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + vaultSoonPanel() + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
+    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + (modOn('house') ? vaultSoonPanel() : '') + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (modOn('meals') && mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><div style="display:flex;gap:6px"><button class="btn small ghost" data-new="todos">+ Add</button><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
 }
@@ -322,7 +329,7 @@ function vToday() {
 function planExtras(d, k) {
   const ms = SLOTS.map(([sl, l]) => [sl, l, mealName(mealAt(k, sl))]).filter(([sl, , nm]) => nm || sl === 'dinner'), multi = ms.length > 1;
   const due = S.todos.filter((t) => t.due === k && !isGroc(t) && forWho(t)).sort(todoSort).map((t) => ['todos', t, t.text + (t.time ? ' · ' + fmtT(t.time) : '')]);
-  let h = '<div class="wplan"><div class="wsec"><span class="wlab">' + (multi ? 'Meals' : 'Dinner') + '</span>' + ms.map(([sl, l, nm]) => '<button class="wdin' + (nm ? '' : ' empty') + '" data-meal="' + k + '|' + sl + '">' + (nm ? (multi ? '<span class="wsl">' + l + '</span>' : '') + esc(nm) : 'Plan dinner') + '</button>').join('') + '</div>';
+  let h = '<div class="wplan">' + (modOn('meals') ? '<div class="wsec"><span class="wlab">' + (multi ? 'Meals' : 'Dinner') + '</span>' + ms.map(([sl, l, nm]) => '<button class="wdin' + (nm ? '' : ' empty') + '" data-meal="' + k + '|' + sl + '">' + (nm ? (multi ? '<span class="wsl">' + l + '</span>' : '') + esc(nm) : 'Plan dinner') + '</button>').join('') + '</div>' : '');
   if (due.length) h += '<div class="wsec"><span class="wlab">Due</span>' + due.map(([c, o, tx]) => '<label class="cb' + (o.done ? ' on' : '') + '"><input type="checkbox" data-tog="' + c + '" data-id="' + esc(o.id) + '"' + (o.done ? ' checked' : '') + '><span>' + esc(tx) + '</span></label>').join('') + '</div>';
   return h + '</div>';
 }
@@ -365,10 +372,10 @@ function vTodos() {
     '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>';
 }
 function vFamily() {
-  return '<div class="sechead"><h2>Your family</h2></div><p class="note">Change the names and pick a colour for each person, then press Save. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
-    S.members.map((m, i) => '<div class="panel"><div style="display:flex;align-items:center;gap:10px"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span><h3>Person ' + (i + 1) + '</h3></div><label for="n' + i + '">Name</label><input id="n' + i + '" name="n' + i + '" value="' + esc(m.name) + '" required><div class="row2"><div><label for="r' + i + '">Role</label><input id="r' + i + '" name="r' + i + '" value="' + esc(m.role || '') + '"></div><div><label for="c' + i + '">Colour</label><input type="color" id="c' + i + '" name="c' + i + '" value="' + esc(m.color) + '"></div></div></div>').join('') +
-    '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button></div></form>' +
-    accountSettings() + homeTownSettings() + calSettings() + deviceSettings();
+  return '<div class="sechead"><h2>Your family</h2></div><p class="note">Add everyone in the family, change the names and pick a colour for each person, then press Save. A role such as Mum, Dad, Son or Daughter helps the briefing and what-to-wear tips. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
+    S.members.map((m, i) => '<div class="panel"><div style="display:flex;align-items:center;gap:10px"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span><h3>Person ' + (i + 1) + '</h3>' + (S.members.length > 1 ? '<button type="button" class="linkish famdel" data-famdel="' + esc(m.id) + '">Remove</button>' : '') + '</div><label for="n' + i + '">Name</label><input id="n' + i + '" name="n' + i + '" value="' + esc(m.name) + '" required><div class="row2"><div><label for="r' + i + '">Role</label><input id="r' + i + '" name="r' + i + '" value="' + esc(m.role || '') + '"></div><div><label for="c' + i + '">Colour</label><input type="color" id="c' + i + '" name="c' + i + '" value="' + esc(m.color) + '"></div></div></div>').join('') +
+    '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button><button type="button" class="btn ghost" data-famadd="1">+ Add person</button></div></form>' +
+    modulesSettings() + accountSettings() + homeTownSettings() + calSettings() + deviceSettings();
 }
 /* week starts on Monday */
 const mondayOf = (d) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
@@ -558,7 +565,7 @@ async function loadAhead() {
   await Promise.all(selectedCals().map(async (c) => { try { ev.push(...parseEvents(await G.listEventsWide(c, from, to), c)); } catch (e) { if (G.isExpired(e)) throw e; } }));
   S.ahead = { ev, at: Date.now() };
 }
-const tripOn = (k) => trips().find((t) => t.date <= k && k <= tripEnd(t));
+const tripOn = (k) => (modOn('trips') ? trips().find((t) => t.date <= k && k <= tripEnd(t)) : undefined);
 // Every one-day event in the next few weeks, from the app and the chosen Google calendars.
 function diaryOcc() {
   const n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()), out = [];
@@ -574,7 +581,7 @@ function diaryOcc() {
 }
 function suggestions() {
   const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: trips(), ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: vaultItems(), names: memNames }) });
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: modOn('trips') ? trips() : [], ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: modOn('house') ? V.vaultSuggestions({ today: new Date(), vault: vaultItems(), names: memNames }) : [] });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
@@ -652,7 +659,7 @@ async function scanMailJobs() {
     const seen = new Set(r0.mailSeen || []);
     const mail = (await G.bookingMail(MAIL_JOBS_Q, (k) => seen.has(k), 25)).filter((m) => !m.cached).sort((a, b) => a.at - b.at).slice(-30);
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const td = ymd(new Date()), up = trips().filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
+    const td = ymd(new Date()), up = (modOn('trips') ? trips() : []).filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
     for (let i = 0; i < mail.length; i += 15) {
       const part = mail.slice(i, i + 15);
       const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
@@ -686,7 +693,7 @@ const tripTodos = (t) => S.todos.filter((x) => x.trip === t.id && !isPack(x));
 function tripTag(x) { const t = tripById(x.trip); return t ? '<a class="ttag" href="#trips" title="Part of the ' + esc(t.title) + ' trip">' + esc(t.title) + ' trip</a>' : ''; }
 // Common jobs before a trip, offered as one-tap to-dos (due a few days before) until they've been added.
 const TRIP_JOBS = [['Check in online', 1, /flight/i], ['Book airport parking or a lift', 7, /flight/i], ['Travel insurance', 14, null], ['Get some currency', 5, null], ['Check passports are in date', 30, /flight/i], ['Arrange pet or plant care', 7, null], ['Download tickets and boarding passes', 2, null]];
-const nextTrip = () => { const td = ymd(new Date()); return trips().find((t) => tripEnd(t) >= td); };
+const nextTrip = () => { if (!modOn('trips')) return null; const td = ymd(new Date()); return trips().find((t) => tripEnd(t) >= td); };
 function tripWhen(t) {
   const td = parse(ymd(new Date())), a = parse(t.date), b = parse(tripEnd(t)), n = Math.round((a - td) / 864e5), len = Math.round((b - a) / 864e5) + 1;
   if (n > 1) return 'in ' + n + ' days'; if (n === 1) return 'tomorrow';
@@ -910,7 +917,7 @@ function vBoard() {
     const g = S.g.state === 'expired' || S.g.state === 'err' || (S.g.state === 'idle' && G.configured()) ? '<div class="b-note">' + calNote() + '</div>' : '';
     return '<div class="board"><header class="b-head"><div><div class="b-dow">' + DOW[now.getDay()] + '</div><div class="b-date">' + now.getDate() + ' ' + now.toLocaleDateString(undefined, { month: 'long' }) + (breakTag(d) ? ' <span class="htag">' + esc(breakTag(d)) + '</span>' : '') + '</div></div><div class="b-clock" id="bclock">' + esc(now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) + '</div></header>' +
       '<div class="b-legend">' + legend + (nextTrip() ? '<span class="b-trip">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</span>' : '') + '</div>' +
-      '<div class="b-grid"><section class="b-today"><h2>Today</h2>' + todayHTML + (mealName(mealOn(d)) ? '<p class="b-dinner"><span>Dinner</span>' + esc(mealName(mealOn(d))) + '</p>' : '') + '</section><div class="b-next">' + next + '</div></div>' + g +
+      '<div class="b-grid"><section class="b-today"><h2>Today</h2>' + todayHTML + (modOn('meals') && mealName(mealOn(d)) ? '<p class="b-dinner"><span>Dinner</span>' + esc(mealName(mealOn(d))) + '</p>' : '') + '</section><div class="b-next">' + next + '</div></div>' + g +
       '<div class="b-ctl">' + (document.fullscreenEnabled ? '<button type="button" class="btn small ghost" data-fs="1">' + (document.fullscreenElement ? 'Leave full screen' : 'Full screen') + '</button>' : '') + '<a class="btn small ghost" href="#today">Exit board view</a></div></div>';
   } finally { S.who = keep; }
 }
@@ -919,6 +926,41 @@ function boardActive() { document.body.classList.remove('b-idle'); clearTimeout(
 ['pointermove', 'pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, boardActive, { passive: true }));
 document.addEventListener('fullscreenchange', () => { if (S.view === 'board') render(); });
 
+// Family > Modules: the family's on/off switches (see modules.js). One shared setting for everyone.
+const modsOn = () => M.enabledSet(homeSet().modules);
+const modOn = (id) => modsOn().has(id);
+function modulesSettings() {
+  const on = modsOn();
+  return '<div class="sechead" style="margin-top:32px" id="modules"><h2>Modules</h2></div><p class="note">Switch on what your family wants to use. Each module works on its own, and the assistant gets more helpful the more you use. Switching one off hides it for everyone in the family but keeps everything in it, so you can switch it back on any time.</p><ul class="items panel mods">' +
+    M.MODULES.map((m) => '<li class="it mod' + (m.soon ? ' soon' : '') + '"><span class="tx" style="cursor:default">' + esc(m.name) + '<span class="sn">' + esc(m.blurb) + '</span></span>' +
+      (m.soon ? '<span class="meta">Coming soon</span>' : m.always ? '<span class="meta">Always on</span>' : '<label class="switch"><input type="checkbox" data-modsw="' + esc(m.id) + '"' + (on.has(m.id) ? ' checked' : '') + ' aria-label="' + esc(m.name) + '"></label>') + '</li>').join('') + '</ul>';
+}
+function setModule(id, onOff) {
+  const m = M.moduleById(id); if (!m || m.always || m.soon) return;
+  const cur = { ...(homeSet().modules || {}) }; cur[id] = !!onOff;
+  put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', modules: cur });
+  toast(m.name + (onOff ? ' is on for the family' : ' is off for the family. Nothing in it was deleted.'));
+}
+// The tab row (wide screens), the phone's bottom bar and its More sheet, built from the modules that are on.
+const TAB_ICONS = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  today: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  todos: '<path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
+  trips: '<path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  meals: '<path d="M6 3v8a2 2 0 0 0 2 2v8M10 3v8a2 2 0 0 1-2 2M8 3v6M17 3c-1.7 0-3 2-3 5s1.3 4 3 4v9"/>',
+  school: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c2 2 10 2 12 0v-5"/>',
+  vault: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 15h3"/>',
+};
+let navKey = '';
+function renderNav(on) {
+  const key = [...on].join(','); if (key === navKey) return; navKey = key;
+  $('tabs').innerHTML = M.TABS.filter((t) => M.tabOn(t.view, on)).map((t) => '<a href="#' + t.view + '"' + (t.cls ? ' class="' + t.cls + '"' : '') + '>' + esc(t.label) + '</a>').join('');
+  const { bar, more } = M.phoneTabs(on), lab = (v) => M.TABS.find((t) => t.view === v).label;
+  for (const a of [...$('tabbar').querySelectorAll('a')]) a.remove();
+  $('moreBtn').insertAdjacentHTML('beforebegin', bar.map((v) => '<a href="#' + v + '">' + svgI(TAB_ICONS[v] || TAB_ICONS.home, 22).replace('stroke-width="1.7"', 'stroke-width="1.8"') + esc(lab(v)) + '</a>').join(''));
+  $('moreSheet').innerHTML = more.map((v) => '<a href="#' + v + '">' + esc(lab(v)) + '</a>').join('');
+  $('moreSheet').dataset.views = more.join(',');
+}
 function accountSettings() {
   if (S.mode !== 'db') return '<div class="sechead" style="margin-top:32px"><h2>Sharing</h2></div><p class="note">Changes are saved in this browser only right now. Follow SETUP.md to turn on family logins so everyone shares the same calendar and lists.</p>';
   return '<div class="sechead" style="margin-top:32px"><h2>Invite your family</h2></div><div class="panel"><p class="note">Send everyone the link to this app. They create an account, choose “Joining your family?” and type this code:</p><p class="code">' + esc(S.hh.invite_code) + '</p><p class="note">Signed in as ' + esc(S.user?.email) + ' · ' + esc(S.hh.name) + '. <button class="linkish" data-signout="1">Sign out</button></p></div>';
@@ -996,9 +1038,11 @@ async function saveTown(name) {
   toast('Weather for ' + t.place);
 }
 const homeCtx = () => ({
-  members: S.members, mem, whoArr, eventsOn, breakOn, breaks, hasTerms: breaks().length > 0, trips, tripEnd, tripOn, mealOn, mealName,
-  usesMeals: S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
-  vaultAhead: () => vaultItems().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
+  // The assistant only sees the modules the family has switched on.
+  members: S.members, mem, whoArr, eventsOn, breakOn: (d) => (modOn('school') ? breakOn(d) : undefined), breaks: () => (modOn('school') ? breaks() : []), hasTerms: modOn('school') && breaks().length > 0,
+  trips: () => (modOn('trips') ? trips() : []), tripEnd, tripOn: (k) => (modOn('trips') ? tripOn(k) : undefined), mealOn, mealName,
+  usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
+  vaultAhead: () => (modOn('house') ? vaultItems().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })) : []), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
 });
 const WXI = {
@@ -1053,7 +1097,7 @@ function briefFacts(me, clashes, due, sugs, look) {
   const d = todayStart(), td = ymd(d), evs = eventsOn(d), we = d.getDay() === 0 || d.getDay() === 6;
   const nowM = new Date().getHours() * 60 + new Date().getMinutes(), left = evs.filter((e) => !e.time || (+e.time.slice(0, 2) * 60 + +e.time.slice(3, 5)) >= nowM - 30);
   const mine = (me ? left.filter((e) => whoArr(e).includes(me.id)) : left).map((e) => ({ title: e.title, time: e.time ? fmtT(e.time) : '' }));
-  const bt = breakTag(d), hasTerms = breaks().length > 0;
+  const bt = breakTag(d), hasTerms = modOn('school') && breaks().length > 0;
   const dayType = bt ? 'No school today (' + bt + ').' : we ? '' : hasTerms ? 'A school day.' : '';
   const t = nextTrip(); let trip = '';
   if (t) { const n = Math.round((parse(t.date) - d) / 864e5); if (n >= 0 && n <= 30) { const pack = S.todos.filter((x) => x.trip === t.id && isPack(x)); trip = t.title + ' is ' + tripWhen(t) + (n <= 21 && n > 0 && !pack.some((x) => x.done) ? ', and packing hasn’t started' : ''); } }
@@ -1120,7 +1164,7 @@ function homeHTML() {
     wxHTML() +
     '<section class="sec panel htoday"><div class="sechead"><h2>Today</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
       (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary today.</p>') +
-      '<div class="htiles"><a href="#meals"><span class="meta">Dinner</span><b>' + esc(dinner || 'Not planned') + '</b></a><a href="#todos"><span class="meta">Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
+      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals"><span class="meta">Dinner</span><b>' + esc(dinner || 'Not planned') + '</b></a>' : '') + '<a href="#todos"><span class="meta">Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
     '</div><div>' +
     '<div class="sechead"><h2>Needs you</h2>' + (f.needs ? '<span class="meta">' + f.needs + '</span>' : '') + '</div>' + (needs || '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
     '<div class="sechead"><h2>Next 7 days</h2><a class="linkish" href="#week">Week</a></div>' + weekHTML(ctx, clashes) +
@@ -1143,9 +1187,12 @@ function render() {
   $('qaOpen').hidden = S.mode !== 'db';
   if (S.mode === 'loading') return;
   if (out) { $('view').innerHTML = S.mode === 'auth' ? vAuth() : vSetup(); return; }
+  const on = modsOn();
+  if (!M.tabOn(S.view, on)) { S.view = 'home'; history.replaceState(null, '', location.pathname + location.search + '#home'); }
+  renderNav(on);
   renderChips();
   for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  $('moreBtn').setAttribute('aria-current', ['week', 'school', 'meals', 'vault', 'family'].includes(S.view) ? 'page' : 'false');
+  $('moreBtn').setAttribute('aria-current', ($('moreSheet').dataset.views || '').split(',').includes(S.view) ? 'page' : 'false');
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
   const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
   gIndex = [];
@@ -1281,7 +1328,9 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel]'); if (!t) return;
+  if (t.dataset.famadd) { document.activeElement?.blur(); const used = new Set(S.members.map((m) => m.color)); S.members = [...S.members, { id: nextPersonId(), name: 'New person', color: COLOURS.find((c) => !used.has(c)) || COLOURS[S.members.length % COLOURS.length], role: '' }]; render(); const ins = $('view').querySelectorAll('#famForm input[name^=n]'); ins[ins.length - 1]?.select(); toast('Type their name, then press Save family.'); return; }
+  if (t.dataset.famdel) { const gone = S.members.find((m) => m.id === t.dataset.famdel), before = S.members; if (!gone) return; document.activeElement?.blur(); saveMembers(S.members.filter((m) => m.id !== gone.id)); toast(gone.name + ' removed. Their diary entries and to-dos are kept for everyone.', () => saveMembers(before)); return; }
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
@@ -1336,6 +1385,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li[data-edit],li[data-gev]')) e.target.click(); });
 document.addEventListener('change', (e) => {
+  if (e.target.dataset?.modsw) { setModule(e.target.dataset.modsw, e.target.checked); return; }
   const t = e.target;
   if (t.dataset.wake) { wakeWanted = t.checked; try { localStorage.setItem('fh-wake', wakeWanted ? '1' : '0'); } catch (x) {} applyWake(); return; }
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
@@ -1362,9 +1412,9 @@ async function setupSubmit(f, fd) {
   const btn = f.querySelector('button.btn'); if (btn) btn.disabled = true;
   try {
     if (f.id === 'joinForm') await store.joinHousehold(String(fd.get('code') || '').trim());
-    else await store.createHousehold(String(fd.get('name') || '').trim(), S.members);
+    else await store.createHousehold(String(fd.get('name') || '').trim(), [{ id: 'p1', name: nameFromEmail(S.user?.email), color: COLOURS[0], role: '', login: S.user?.id }]);
     const hh = await store.myHousehold();
-    if (hh) { await openHousehold(hh); if (f.id === 'createForm') { location.hash = '#family'; toast('Family created. Change the names, then share the invite code.'); } return; }
+    if (hh) { await openHousehold(hh); if (f.id === 'createForm') { location.hash = '#family'; toast('Family created. Add everyone in the family, then share the invite code.'); } return; }
   } catch (e) { S.authErr = errText(e); }
   render();
 }
@@ -1406,6 +1456,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListene
 const QA = setupQuickAdd({
   S, esc, uid, ymd, parse, fmtD, fmtT, LISTS, put, del, toast, openDlg,
   mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks, isGroc, mealId, SLOT_LABEL,
+  kindOn: (k) => M.kindOn(k, modsOn()),
   ready: () => S.mode === 'db',
   getToken: async () => { const { data } = await store.sb.auth.getSession(); return data.session?.access_token || ''; },
 });
