@@ -6,6 +6,7 @@ import * as SG from './suggest.js';
 import * as V from './vault.js';
 import * as H from './home.js';
 import * as PK from './packing.js';
+import { evIcon } from './evicons.js';
 import * as GR from './groceries.js';
 import * as M from './modules.js';
 import * as P from './projects.js';
@@ -242,7 +243,10 @@ let gIndex = [];
 /* ---------- helpers ---------- */
 const whoArr = (x) => Array.isArray(x.who) ? x.who : (x.who && x.who !== 'all' ? [x.who] : []);
 const forWho = (x) => S.who === 'all' || whoArr(x).length === 0 || whoArr(x).includes(S.who);
-function whoTags(x) { const a = whoArr(x); if (!a.length) return '<span><span class="dot" style="background:var(--fam)"></span>Everyone</span>'; return a.map((id) => { const m = mem(id); return m ? '<span><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</span>' : ''; }).join(''); }
+// A small round face with the person's initial (or the whole family's colours for everyone).
+const face = (m) => (m ? '<span class="mav" style="background:' + esc(m.color) + '" aria-hidden="true">' + ini(m.name) + '</span>' : '<span class="mav all" aria-hidden="true"></span>');
+const faceFor = (col, nm) => (col && !/var\(--fam\)/.test(col) ? face({ color: col, name: nm }) : face(null));
+function whoTags(x) { const a = whoArr(x); if (!a.length) return '<span>' + face(null) + 'Everyone</span>'; return a.map((id) => { const m = mem(id); return m ? '<span>' + face(m) + esc(m.name) + '</span>' : ''; }).join(''); }
 function firstColor(x) { const m = mem(whoArr(x)[0]); return m ? m.color : 'var(--fam)'; }
 /* ---------- school: term dates live in one settings record (kind events, type terms) ---------- */
 const REPEATS = [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['schoolday', 'School days (term time)'], ['termweekly', 'Weekly in term time']];
@@ -275,8 +279,9 @@ function tick() { const n = new Date(); $('dayName').textContent = DOW[n.getDay(
 let lastDay = ymd(new Date());
 setInterval(() => { tick(); const d = ymd(new Date()); if (d !== lastDay || S.view === 'board') { lastDay = d; render(); } }, 15000);
 function renderChips() {
-  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '"><span class="dot" style="background:var(--fam)"></span>Everyone</button>' +
-    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('');
+  S.members.slice(0, 4).forEach((m, i) => document.documentElement.style.setProperty('--m' + (i + 1), m.color));
+  $('chips').innerHTML = '<button class="chip" data-who="all" aria-pressed="' + (S.who === 'all') + '">' + face(null) + 'Everyone</button>' +
+    S.members.map((m) => '<button class="chip" data-who="' + esc(m.id) + '" aria-pressed="' + (S.who === m.id) + '">' + face(m) + esc(m.name) + '</button>').join('');
 }
 
 /* ---------- sign in and family setup ---------- */
@@ -302,7 +307,7 @@ function evRow(e, d, now) {
   const today = ymd(d) === ymd(new Date()); let cls = 'ev';
   if (today && e.time) { const nm = now.getHours() * 60 + now.getMinutes(); const [sh, sm] = e.time.split(':').map(Number); const st = sh * 60 + sm; let en = st + 60; if (e.end) { const [eh, em] = e.end.split(':').map(Number); en = eh * 60 + em; } if (nm >= en) cls += ' past'; else if (nm >= st) cls += ' now'; }
   const act = e.src === 'g' ? 'data-gev="' + (gIndex.push(e) - 1) + '"' : 'data-edit="events" data-id="' + esc(e.id) + '"';
-  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0"><div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' && !e.type ? '<span>↻ ' + esc(REPEAT_LABEL[e.repeat] || e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
+  return '<li class="' + cls + '" ' + act + ' style="--c:' + esc(firstColor(e)) + '" tabindex="0">' + evIcon(e) + '<div class="t">' + (e.time ? esc(fmtT(e.time)) : 'All day') + (e.end ? '<small>to ' + esc(fmtT(e.end)) + '</small>' : '') + '</div><div><div class="what">' + esc(e.title) + '</div><div class="who">' + whoTags(e) + (e.repeat && e.repeat !== 'none' && !e.type ? '<span>↻ ' + esc(REPEAT_LABEL[e.repeat] || e.repeat) + '</span>' : '') + (e.src === 'g' ? '<span class="gtag">Google · ' + esc(e.cal) + '</span>' : '') + (e.notes ? '<span>' + esc(e.notes) + '</span>' : '') + '</div></div></li>';
 }
 // A to-do can have a due date and, optionally, a time to be reminded at (what used to be a separate reminder).
 const todoLate = (t) => { if (t.done || !t.due) return false; const n = new Date(), td = ymd(n); return t.due < td || (t.due === td && !!t.time && t.time < pad(n.getHours()) + ':' + pad(n.getMinutes())); };
@@ -763,6 +768,9 @@ const tripEnd = (t) => (t.until && t.until >= t.date ? t.until : t.date);
 // Trip planning: a trip's to-dos are ordinary to-dos with a trip id, so they are the same items as in
 // the main To-dos list (tick one anywhere, it's ticked everywhere).
 // Packing items are to-dos with list "Packing" and stay on the trip only.
+// Each destination gets its own colour, picked from hues that read well behind white text.
+const TRIP_HUES = [[12, 335], [205, 250], [262, 305], [172, 215], [332, 282], [26, 352], [228, 192]];
+const tripHue = (t) => { let h = 0; for (const c of String(t?.title || '')) h = (h * 31 + c.charCodeAt(0)) % 9973; const [a, b] = TRIP_HUES[h % TRIP_HUES.length]; return a + ';--h2:' + b; };
 const tripById = (id) => (id ? S.events.find((e) => e.id === id && e.type === 'trip') : null);
 const isPack = (x) => !!x.trip && (x.list || 'Packing') === 'Packing';
 const tripTodos = (t) => S.todos.filter((x) => x.trip === t.id && !isPack(x));
@@ -942,7 +950,7 @@ function packSugHTML(t, trav, groups, hasItems) {
   const { everyone, rest } = packRows(list, trav);
   const chip = (s) => '<span class="pchip"' + (s.why ? ' title="' + esc(s.why) + '"' : '') + '><button class="pa" data-padd="' + esc(s.key) + '" data-trip="' + esc(t.id) + '">+ ' + esc(s.text) + '</button><button class="pn" data-pno="' + esc(s.key) + '" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(s.text) + '">×</button></span>';
   const gchip = (g) => '<span class="pchip"' + (g.why ? ' title="' + esc(g.why) + '"' : '') + '><button class="pa" data-padd="' + esc(g.group) + '" data-pgroup="1" data-trip="' + esc(t.id) + '">+ ' + esc(g.text) + '</button><button class="pn" data-pno="' + esc(g.group) + '" data-pgroup="1" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(g.text) + '">×</button></span>';
-  const row = (col, nm, chips) => '<div class="psrow"><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4><div class="pchips">' + chips + '</div></div>';
+  const row = (col, nm, chips) => '<div class="psrow"><h4>' + faceFor(col, nm) + ' ' + esc(nm) + '</h4><div class="pchips">' + chips + '</div></div>';
   const rows = (everyone.length ? row('var(--fam)', 'Everyone, one each', everyone.map(gchip).join('')) : '') + groups.map(([id, nm, col]) => {
     const mine = rest.filter((s) => s.who === id); if (!mine.length) return '';
     return row(col, id ? nm : 'Shared', mine.map(chip).join(''));
@@ -959,7 +967,7 @@ function vTrips() {
     const groups = [...trav.map((m) => [m.id, m.name, m.color]), ['', 'Shared', 'var(--fam)']];
     const packed = items.filter((x) => x.done).length;
     const n = Math.round((parse(t.date) - parse(td)) / 864e5), len = Math.round((parse(tripEnd(t)) - parse(t.date)) / 864e5) + 1;
-    return '<section class="panel trip"><div class="trhead"><div><h3 data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '</h3><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + len + (len === 1 ? ' day' : ' days') + ' · ' + esc(whoArr(t).length ? trav.map((m) => m.name).join(', ') : 'Everyone') + '</p></div>' +
+    return '<section class="panel trip" style="--h:' + tripHue(t) + '"><div class="trhead"><div><h3 data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '</h3><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + len + (len === 1 ? ' day' : ' days') + ' · ' + esc(whoArr(t).length ? trav.map((m) => m.name).join(', ') : 'Everyone') + '</p></div>' +
       '<div class="count"><b>' + (n > 0 ? n : '') + '</b><span>' + esc(n > 0 ? (n === 1 ? 'day to go' : 'days to go') : tripWhen(t)) + '</span></div></div>' +
       (t.auto ? '<p class="note autonote">Added from your bookings. <button class="linkish" data-edit="events" data-id="' + esc(t.id) + '">Edit</button> or delete it if it isn’t right.</p>' : '') +
       (t.bookings ? '<div class="book"><span class="wlab">Bookings</span><p>' + esc(t.bookings) + '</p></div>' : '<p class="note"><button class="linkish" data-edit="events" data-id="' + esc(t.id) + '">Add flights, hotel and other bookings</button></p>') +
@@ -967,7 +975,7 @@ function vTrips() {
       '<div class="pack"><div class="sechead"><span class="wlab">Packing · ' + packed + ' of ' + items.length + ' packed</span></div>' +
       '<form class="add addpack" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Add something to pack…" required aria-label="Item"><select name="who" aria-label="For">' + groups.map(([id, nm]) => '<option value="' + esc(id) + '">' + esc(nm) + '</option>').join('') + '</select><button class="btn">Add</button></form>' +
       packSugHTML(t, trav, groups, items.length) +
-      (items.length ? '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div>' : '') + '</div></section>';
+      (items.length ? '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4>' + faceFor(col, nm) + ' ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div>' : '') + '</div></section>';
   };
   return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + tfHTML() +
     (up.length ? up.map(card).join('') : '<div class="panel"><p class="empty">No trips planned. Add one with its dates, and it shows on the calendar with a countdown and a packing list for each person.</p></div>') +
@@ -987,7 +995,7 @@ function vSchool() {
   const onDay = (e, wd) => e.repeat === 'schoolday' || parse(e.date).getDay() === wd;
   const table = kids.map((m) => {
     const mine = sch.filter((e) => { const a = whoArr(e); return !a.length || a.includes(m.id); }).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
-    return '<section class="panel tt"><div class="sechead"><h3><span class="dot" style="background:' + esc(m.color) + '"></span> ' + esc(m.name) + '</h3><button class="btn small ghost" data-new="events" data-repeat="schoolday" data-for="' + esc(m.id) + '">+ Add</button></div>' +
+    return '<section class="panel tt"><div class="sechead"><h3>' + face(m) + ' ' + esc(m.name) + '</h3><button class="btn small ghost" data-new="events" data-repeat="schoolday" data-for="' + esc(m.id) + '">+ Add</button></div>' +
       (mine.length ? '<div class="ttgrid">' + WD.map((wd) => '<div><h4>' + DOW[wd].slice(0, 3) + '</h4>' + (mine.filter((e) => onDay(e, wd)).map((e) => '<button class="we" style="--c:' + esc(m.color) + '" data-edit="events" data-id="' + esc(e.id) + '"><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') || '<p class="empty">Nothing extra</p>') + '</div>').join('') + '</div>'
         : '<p class="empty">No routine yet. Add drop-off, pickup, PE or clubs, and pick “School days” or “Weekly in term time” so they skip the holidays.</p>') + '</section>';
   }).join('');
@@ -1170,8 +1178,8 @@ function wxHTML() {
   if (!t) return '<section class="sec panel hwx"><div class="sechead"><h2>Weather and what to wear</h2></div><p class="note">Add your home town and each morning the app suggests what everyone should wear, from the forecast and their plans.</p><a class="btn small ghost" href="#family" data-totown="1" style="text-decoration:none;display:inline-flex;align-items:center;margin-top:10px">Add your town in Family</a></section>';
   if (!S.wx.data) return '<section class="sec panel hwx"><p class="note">' + (S.wx.state === 'err' ? 'Couldn’t get the weather for ' + esc(t.name) + ' just now.' : 'Getting the forecast for ' + esc(t.name) + '…') + '</p></section>';
   const w = H.weatherSummary(S.wx.data, fmtT), tips = H.wearTips(S.wx.data, homeCtx());
-  return '<section class="sec panel hwx"><div class="hwxtop"><span class="hwxi">' + svgI(WXI[w.icon] || WXI.cloud, 36) + '</span><div><p class="hwxnow">' + esc(w.now) + ' <span>' + esc(w.label) + '</span></p><p class="note">' + esc([w.rain, w.high && 'high ' + w.high, w.low && 'low ' + w.low].filter(Boolean).join(' · ')) + ' · ' + esc(t.name) + '</p></div></div>' +
-    (tips.length ? '<div class="hwear"><span class="wlab">What to wear' + (H.wearDay() ? ' tomorrow' : '') + '</span><ul>' + tips.map((r) => '<li><span class="hdots">' + r.ms.map((m) => '<span class="dot" style="background:' + esc(m.color) + '"></span>').join('') + '</span><span><b>' + esc(r.ms.map((m) => m.name).join(' and ')) + ':</b> ' + esc(r.text) + '</span></li>').join('') + '</ul></div>' : '') + '</section>';
+  return '<section class="sec panel hwx wx-' + esc(w.icon || 'cloud') + '"><div class="hwxtop"><span class="hwxi">' + svgI(WXI[w.icon] || WXI.cloud, 36) + '</span><div><p class="hwxnow">' + esc(w.now) + ' <span>' + esc(w.label) + '</span></p><p class="note">' + esc([w.rain, w.high && 'high ' + w.high, w.low && 'low ' + w.low].filter(Boolean).join(' · ')) + ' · ' + esc(t.name) + '</p></div></div>' +
+    (tips.length ? '<div class="hwear"><span class="wlab">What to wear' + (H.wearDay() ? ' tomorrow' : '') + '</span><ul>' + tips.map((r) => '<li><span class="hdots">' + r.ms.map(face).join('') + '</span><span><b>' + esc(r.ms.map((m) => m.name).join(' and ')) + ':</b> ' + esc(r.text) + '</span></li>').join('') + '</ul></div>' : '') + '</section>';
 }
 function clashCard(c) {
   const e = c.e, me = meMember(), local = e.src !== 'g';
@@ -1202,7 +1210,7 @@ function tripHTML() {
   const bar = (a, b) => '<span class="hbar"><span style="width:' + (b ? Math.round(a / b * 100) : 0) + '%"></span></span>';
   const next = todos.filter((x) => !x.done).sort(todoSort)[0];
   const trav = whoArr(t).length ? whoArr(t).map(mem).filter(Boolean).map((m) => m.name).join(', ') : 'Everyone';
-  return '<section class="sec panel htrip"><div class="sechead"><div><span class="meta">Next trip · ' + esc(tripWhen(t)) + '</span><h2>' + esc(t.title) + '</h2><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + esc(trav) + '</p></div><a class="btn small ghost" href="#trips">Plan</a></div>' +
+  return '<section class="sec panel htrip" style="--h:' + tripHue(t) + '"><div class="sechead"><div><span class="meta">Next trip · ' + esc(tripWhen(t)) + '</span><h2>' + esc(t.title) + '</h2><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + esc(trav) + '</p></div><a class="btn small ghost" href="#trips">Plan</a></div>' +
     '<div class="hprog"><div><span class="meta">Bookings</span><b>' + (t.bookings ? 'Saved' : 'None yet') + '</b>' + bar(t.bookings ? 1 : 0, 1) + '</div><div><span class="meta">To-dos</span><b>' + todos.filter((x) => x.done).length + ' of ' + todos.length + '</b>' + bar(todos.filter((x) => x.done).length, todos.length) + '</div><div><span class="meta">Packing</span><b>' + pack.filter((x) => x.done).length + ' of ' + pack.length + '</b>' + bar(pack.filter((x) => x.done).length, pack.length) + '</div></div>' +
     (next ? '<p class="hnext"><b>Next:</b> ' + esc(next.text) + (next.due ? ' · ' + esc(fmtD(next.due)) : '') + '</p>' : !todos.length ? '<p class="hnext">No trip to-dos yet. <a href="#trips">See what’s often needed</a></p>' : '') + '</section>';
 }
@@ -1271,16 +1279,16 @@ function homeHTML() {
   const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V;
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   const evs = eventsOn(d), dinner = mealName(mealOn(d)), dueToday = due.length;
-  const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '"><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</button>').join('') + '</div></div>' : '';
+  const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '">' + face(m) + esc(m.name) + '</button>').join('') + '</div></div>' : '';
   const needs = clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
   return '<div class="home">' +
-    '<div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
+    '<div class="hhero"><div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
+    '<section class="panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos and the modules you use') + '</p>' + pick + '</section></div>' +
     '<div class="grid2"><div>' +
-    '<section class="sec panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos and the modules you use') + '</p>' + pick + '</section>' +
     wxHTML() +
     '<section class="sec panel htoday"><div class="sechead"><h2>Today</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
       (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary today.</p>') +
-      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals"><span class="meta">Dinner</span><b>' + esc(dinner || 'Not planned') + '</b></a>' : '') + '<a href="#todos"><span class="meta">Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
+      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || 'Not planned') + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
     '</div><div>' +
     '<div class="sechead"><h2>Needs you</h2>' + (f.needs ? '<span class="meta">' + f.needs + '</span>' : '') + '</div>' + (needs || '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
     '<div class="sechead"><h2>Next 7 days</h2><a class="linkish" href="#week">Week</a></div>' + weekHTML(ctx, clashes) +
@@ -1315,13 +1323,15 @@ function render() {
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
   $('view').innerHTML = (M.PLANNER_STRIP.includes(S.view) ? plannerNav() : '') + VIEWS[S.view]();
+  if (justTicked) for (const b of $('view').querySelectorAll('[data-tog]')) if (b.dataset.id === justTicked) b.closest('li,label')?.classList.add('pop');
 }
+let justTicked = '', tickT = null, enterT = null;
 
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
   cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? (V.isCelebration(o) ? 'birthday or anniversary' : 'House date') : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : o.type === 'project' ? 'project' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
-  const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
+  const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '>' + face(m) + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (o.type === 'vault') h += vaultForm(o, picks);
   else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'project') h += '<label for="f_t">Project</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Redo the garden, a birthday party, sort the loft…" required><label for="f_g">Target date (optional)</label><input type="date" id="f_g" name="target" value="' + esc(o.target) + '">' + picks.replace('Leave everyone unticked for a whole-family item.', 'Who’s on it? Leave everyone unticked for a whole-family project.') + '<label for="f_n">Notes</label><textarea id="f_n" name="notes" rows="5" placeholder="Ideas, links, measurements, who to call…">' + esc(o.notes) + '</textarea>';
@@ -1524,7 +1534,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
   if (t.dataset.autogroc) { put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', autoGroc: t.checked }); toast(t.checked ? 'Planned recipes will add their ingredients' : 'Groceries will only change when you add things'); return; }
-  if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked, doneAt: t.checked ? Date.now() : 0 }); }
+  if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) { justTicked = t.checked ? o.id : ''; clearTimeout(tickT); tickT = setTimeout(() => (justTicked = ''), 700); if (t.checked && navigator.vibrate) try { navigator.vibrate(8); } catch (x) {} put(t.dataset.tog, { ...o, done: t.checked, doneAt: t.checked ? Date.now() : 0 }); } }
 });
 async function authSubmit(f, fd) {
   S.authErr = ''; S.authMsg = '';
@@ -1584,6 +1594,7 @@ function route() {
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // a focused box on the old tab mustn't hold up the new one
   if (S.view !== 'board' && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   render(); applyWake(); boardActive(); window.scrollTo(0, 0);
+  const v = $('view'); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(enterT); enterT = setTimeout(() => v.classList.remove('enter'), 600);
 }
 window.addEventListener('hashchange', route);
 
