@@ -8,7 +8,7 @@
 // its tabs, Home cards, suggestions and assistant facts are hidden, and switching it back on restores them.
 
 export const MODULES = [
-  { id: 'planner', name: 'Planner', always: true, blurb: 'Diary, week, to-dos and the wall board. Every family has this.', tabs: ['today', 'week', 'todos', 'board'], kinds: ['event', 'todo', 'reminder'] },
+  { id: 'planner', name: 'Planner', always: true, blurb: 'Diary, week, to-dos, projects and the wall board. Every family has this.', tabs: ['today', 'week', 'todos', 'projects', 'board'], kinds: ['project', 'event', 'todo', 'reminder'] },
   { id: 'meals', name: 'Meals', blurb: 'Recipes, meal plans and the shopping list.', tabs: ['meals'], kinds: ['recipe', 'meal', 'grocery'] },
   { id: 'trips', name: 'Trips', blurb: 'Trips found in booking emails, trip plans, to-dos and packing.', tabs: ['trips'], kinds: ['trip', 'booking'] },
   { id: 'school', name: 'School', blurb: 'Term dates, holidays and things that repeat on school days.', tabs: ['school'], kinds: ['school_holiday'] },
@@ -18,19 +18,21 @@ export const MODULES = [
 ];
 
 // The top-level tabs: one per module, plus Home and Family from the shared layers. `views` are the
-// screens inside it (Planner holds Diary, Week, To-dos and the wall board).
+// screens inside it (Planner holds Diary, Week, To-dos, Projects and the wall board).
 export const NAV = [
   { id: 'home', label: 'Home', views: ['home'] },
-  { id: 'planner', label: 'Planner', mod: 'planner', views: ['today', 'week', 'todos', 'board'] },
+  { id: 'planner', label: 'Planner', mod: 'planner', views: ['today', 'week', 'todos', 'projects', 'board'] },
   { id: 'meals', label: 'Meals', mod: 'meals', views: ['meals'] },
   { id: 'trips', label: 'Trips', mod: 'trips', views: ['trips'] },
   { id: 'school', label: 'School', mod: 'school', views: ['school'] },
   { id: 'house', label: 'House', mod: 'house', views: ['house'] },
   { id: 'family', label: 'Family', views: ['family'] },
 ];
-export const PLANNER_VIEWS = [['today', 'Diary'], ['week', 'Week'], ['todos', 'To-dos'], ['board', 'Board view']];
+export const PLANNER_VIEWS = [['today', 'Diary'], ['week', 'Week'], ['todos', 'To-dos'], ['projects', 'Projects'], ['board', 'Board view']];
 // Old addresses that still work: #vault is the House tab now.
 export const ALIAS = { vault: 'house' };
+// Planner screens that show the Diary / Week / To-dos / Projects switcher and are remembered as the last one used.
+export const PLANNER_STRIP = ['today', 'week', 'todos', 'projects'];
 export const navOf = (view) => NAV.find((n) => n.views.includes(view)) || null;
 const byId = Object.fromEntries(MODULES.map((m) => [m.id, m]));
 export const moduleById = (id) => byId[id] || null;

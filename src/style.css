@@ -495,3 +495,13 @@ body.signed-out .tabbar,body.signed-out .fab,body.boardmode .tabbar,body.boardmo
 /* Planner: Diary, Week, To-dos and Board view */
 .ptabs{margin:0 0 14px;flex-wrap:wrap}
 .ptabs a{text-decoration:none}
+/* projects */
+.projs{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+a.panel.proj{display:block;color:inherit;text-decoration:none}
+a.panel.proj:hover{border-color:var(--line2,var(--line))}
+.proj h3{margin:0}
+.proj .meta.late,.meta.late{color:var(--warn,#c2410c)}
+.hproj .tx{display:block;color:inherit;text-decoration:none}
+.hproj .hbar{max-width:220px}
+.pnotes{white-space:pre-wrap;margin:6px 0 0}
+#addPTodo{margin:0 0 14px}
