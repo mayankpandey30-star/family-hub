@@ -477,13 +477,6 @@ function projectLook() {
   return projects().flatMap((p) => P.projectGaps(p, S.todos, td)).filter((g) => !done.has(g.key))
     .map((g) => ({ ...g, when: 'Project', href: '#project-' + g.key.split(':')[1] }));
 }
-function projectsHomeHTML() {
-  const l = projects().filter((p) => !p.done).slice(0, 3); if (!l.length) return '';
-  return '<div class="sechead"><h2>Projects</h2><a class="linkish" href="#projects">All projects</a></div><section class="sec panel hproj"><ul class="items">' + l.map((p) => {
-    const pr = P.progress(p, S.todos), next = P.projectTodos(p, S.todos).filter((t) => !t.done).sort(todoSort)[0];
-    return '<li class="it"><a class="tx" href="#project-' + esc(p.id) + '">' + esc(p.title) + '<span class="sn">' + esc(pr.total ? pr.done + ' of ' + pr.total + ' done' : 'No steps yet') + (p.target ? ' · target ' + esc(fmtD(p.target)) : '') + (next ? ' · Next: ' + esc(next.text) : '') + '</span>' + (pr.total ? projBar(pr) : '') + '</a></li>';
-  }).join('') + '</ul></section>';
-}
 function vProjects() {
   const p = projById(S.projOpen);
   if (S.projOpen && p) return projectPage(p);
@@ -1050,7 +1043,7 @@ function vTrips() {
       packSugHTML(t, trav, groups, items.length) +
       (items.length ? '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4>' + faceFor(col, nm) + ' ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div>' : '') + '</div></section>';
   };
-  return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + tfHTML() +
+  return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + notSortedHTML('trips') + tfHTML() +
     (up.length ? up.map(card).join('') : '<div class="panel"><p class="empty">No trips planned. Add one with its dates, and it shows on the calendar with a countdown and a packing list for each person.</p></div>') +
     (past.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:600;min-height:44px">Past trips (' + past.length + ')</summary><ul class="items">' + past.map((t) => '<li class="it"><span class="tx" data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '<span class="sn">' + esc(fmtD(t.date)) + ' to ' + esc(fmtD(tripEnd(t))) + '</span></span></li>').join('') + '</ul></details>' : '');
 }
@@ -1266,30 +1259,6 @@ function clashCard(c) {
     '<p class="note">' + c.busy.map(({ g, b }) => esc(g.name) + ' has ' + esc(b.title) + ' ' + esc(fmtT(b.time)) + (b.end ? ' to ' + esc(fmtT(b.end)) : '')).join('. ') + '.</p>' +
     '<div class="acts">' + (local && me && !H.isKid(me) ? '<button class="btn small" data-hmine="' + esc(e.id) + '">I’ll do it</button>' : '') + '<button class="btn small ghost" ' + open + '>Open</button><button class="btn small ghost" data-sugno="' + esc(c.key) + '">It’s sorted</button></div></section>';
 }
-function weekHTML(ctx, clashes) {
-  const d0 = todayStart(), days = [...Array(7)].map((_, i) => { const d = addDays(d0, i + 1); return { d, k: ymd(d), evs: eventsOn(d).filter((e) => e.type !== 'trip') }; });
-  const max = Math.max(1, ...days.map((x) => x.evs.length)), busiest = days.reduce((a, b) => (b.evs.length > a.evs.length ? b : a), days[0]);
-  const bars = '<div class="hbars" role="img" aria-label="' + esc(busiest.evs.length >= 3 ? DOW[busiest.d.getDay()] + ' is the busiest day, with ' + busiest.evs.length + ' things' : 'A quiet week') + '">' + days.map((x) => '<div><span style="height:' + Math.max(4, Math.round(x.evs.length / max * 36)) + 'px"' + (x === busiest && x.evs.length >= 3 ? ' class="peak"' : '') + '></span><small>' + DOW[x.d.getDay()].charAt(0) + '</small></div>').join('') + '</div>';
-  // A holiday or trip is named on the day it starts (or the first day shown), not under every day of it (REV-68).
-  days.forEach((x, i) => { const prev = i ? days[i - 1] : { d: d0, k: ymd(d0) }, tr = tripOn(x.k), ptr = tripOn(prev.k); x.bt = breakTag(x.d) !== breakTag(prev.d) || i === 0 ? breakTag(x.d) : ''; x.tr = tr && (i === 0 || !ptr || ptr.id !== tr.id) ? tr : null; x.away = !!tr; });
-  const rows = days.filter((x) => x.evs.length || x.bt || x.tr).map((x) => {
-    const cl = clashes.filter((c) => c.date === x.k).length, tr = x.tr, names = x.evs.slice(0, 2).map((e) => (e.time ? fmtT(e.time) + ' ' : '') + e.title);
-    const flags = [x.bt && (x.bt + (breakTag(x.d) === breakTag(addDays(x.d, -1)) ? '' : ' starts')), tr && tr.title + (tr.date === x.k ? ' trip starts' : ' trip'), cl && (cl === 1 ? '1 clash' : cl + ' clashes'), x === busiest && x.evs.length >= 3 && 'Busiest day'].filter(Boolean);
-    return '<li><span class="hd">' + DOW[x.d.getDay()].slice(0, 3) + '</span><div><span class="what">' + esc(names.join(', ') || 'Nothing in the diary') + (x.evs.length > 2 ? ' <span class="note">+' + (x.evs.length - 2) + ' more</span>' : '') + '</span>' + (flags.length ? '<span class="note' + (cl ? ' warn' : '') + '">' + esc(flags.join(' · ')) + '</span>' : '') + '</div></li>';
-  });
-  return '<section class="sec panel hweek">' + bars + (rows.length ? '<ul class="hdays">' + rows.join('') + '</ul>' : '<p class="empty">Nothing in the diary for the next week.</p>') + '</section>';
-}
-function tripHTML() {
-  const t = nextTrip(); if (!t) return '';
-  const n = Math.round((parse(t.date) - todayStart()) / 864e5); if (n > 60) return '';
-  const todos = tripTodos(t), pack = S.todos.filter((x) => x.trip === t.id && isPack(x));
-  const bar = (a, b) => '<span class="hbar"><span style="width:' + (b ? Math.round(a / b * 100) : 0) + '%"></span></span>';
-  const next = todos.filter((x) => !x.done).sort(todoSort)[0];
-  const trav = whoArr(t).length ? whoArr(t).map(mem).filter(Boolean).map((m) => m.name).join(', ') : 'Everyone';
-  return '<section class="sec panel htrip" style="--h:' + tripHue(t) + '"><div class="sechead"><div><span class="meta">Next trip · ' + esc(tripWhen(t)) + '</span><h2>' + esc(t.title) + '</h2><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + esc(trav) + '</p></div><a class="btn small ghost" href="#trips">Plan</a></div>' +
-    '<div class="hprog"><div><span class="meta">Bookings</span><b>' + (t.bookings ? 'Saved' : 'None yet') + '</b>' + bar(t.bookings ? 1 : 0, 1) + '</div><div><span class="meta">To-dos</span><b>' + todos.filter((x) => x.done).length + ' of ' + todos.length + '</b>' + bar(todos.filter((x) => x.done).length, todos.length) + '</div><div><span class="meta">Packing</span><b>' + pack.filter((x) => x.done).length + ' of ' + pack.length + '</b>' + bar(pack.filter((x) => x.done).length, pack.length) + '</div></div>' +
-    (next ? '<p class="hnext"><b>Next:</b> ' + esc(next.text) + (next.due ? ' · ' + esc(fmtD(next.due)) : '') + '</p>' : !todos.length ? '<p class="hnext">No trip to-dos yet. <a href="#trips">See what’s often needed</a></p>' : '') + '</section>';
-}
 /* ---------- getting to the airport (see journeys.js) ---------- */
 // One shared record (kind events, type journeys) keeps how the family chose to get to each flight:
 // plans[flight key] = {how, by, ev (diary event id), todo (to-do id), at}. "It's sorted" uses the suggestions' done keys.
@@ -1417,7 +1386,10 @@ function briefFacts(me, clashes, due, sugs, look, jCount = 0) {
     ...projectLook().slice(0, 2).map((g) => '[' + day(ymd(d)) + '] Project needs a decision: ' + g.title + '. ' + g.sub),
     ...look.slice(0, 4).map((x) => '[' + day(x.sort) + '] Further ahead: ' + x.title + (x.when && !/^\d/.test(x.when) ? ' (' + x.when + ')' : '')),
   ].filter(Boolean);
-  return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length + jCount, trip, lines };
+  // In the evening, once today is done, the plain briefing looks at tomorrow instead (REV-69).
+  const tmD = addDays(d, 1), tmBt = breakTag(tmD), tmWe = tmD.getDay() === 0 || tmD.getDay() === 6;
+  const tomorrow = { evs: eventsOn(tmD).filter((e) => e.type !== 'trip').map((e) => ({ title: e.title, time: e.time ? fmtT(e.time) : '' })), dayType: tmBt && tmBt !== bt ? tmBt + ' start' + (/s$/.test(tmBt) ? '' : 's') + '.' : tmBt || tmWe ? '' : hasTerms ? 'School tomorrow.' : '' };
+  return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length + jCount, trip, lines, eve: new Date().getHours() >= 18, tomorrow };
 }
 let briefBusy = false;
 async function maybeBrief(me, f) {
@@ -1443,34 +1415,105 @@ function vHome() {
   const keep = S.who; S.who = 'all'; // Home is about the whole family; the person filter is for the other tabs
   try { return homeHTML(); } finally { S.who = keep; }
 }
+/* ---------- what needs someone: one ranked list for Home and each module (REV-69) ----------
+   Every gap, due to-do and suggestion from every module goes into one pool, ranked by what goes wrong if
+   nobody acts, then by date. Home shows the top 3; each module shows its own at the top of its tab, so
+   an item lives in one module and Home only points to it.
+     tier 1: travel could fail (getting to the airport, a passport and a trip coming up)
+     tier 2: a child without a grown-up (clashes)
+     tier 3: deadlines (overdue or due today, renewals, money, the law)
+     tier 4: worth doing (other suggestions) */
+const HARD = new Set(['passport', 'licence', 'visa', 'ghic', 'mot', 'carins', 'cartax', 'breakdown', 'homeins', 'tvlicence', 'contract']);
+function needsPool(me) {
+  const d = todayStart(), td = ymd(d), ctx = homeCtx(), out = [];
+  const jSoon = journeysToPlan(J.NEEDS_YOU).filter((f) => Math.round((parse(f.date) - d) / 864e5) <= J.NEEDS_YOU);
+  jSoon.forEach((f) => out.push({ key: jKey(f), mod: 'trips', tier: 1, sort: f.date, card: () => journeyCard(f), fact: f }));
+  const clashes = H.findClashes(ctx);
+  clashes.forEach((c) => out.push({ key: c.key, mod: 'planner', tier: 2, sort: c.date, card: () => clashCard(c), fact: c }));
+  // Passport checks become urgent 6 weeks before the trip; until then they wait in Coming up.
+  const look = H.lookAhead(ctx).concat(projectLook());
+  look.filter((x) => x.key.startsWith('home:pp:') && Math.round((parse(x.sort) - d) / 864e5) <= 42)
+    .forEach((x) => out.push({ key: x.key, mod: 'trips', tier: 1, sort: x.sort, row: () => lookRow(x), look: x }));
+  S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).forEach((t) => out.push({ key: 'todo:' + t.id, mod: t.trip ? 'trips' : 'planner', tier: 3, sort: t.due, row: () => todoItem(t), todo: t }));
+  if (S.mode !== 'loading') suggestions().forEach((sg) => {
+    const v = sg.vid ? S.events.find((e) => e.id === sg.vid) : null;
+    const tier = v ? (HARD.has(v.cat) ? 3 : 4) : sg.src === 'mail' ? 3 : 4;
+    out.push({ key: sg.key, mod: v ? (V.isCelebration(v) ? 'family' : 'house') : sg.trip ? 'trips' : 'planner', tier, sort: sg.late ? '0' : sg.date || td, row: () => sugRow(sg), sug: sg });
+  });
+  out.sort((a, b) => a.tier - b.tier || a.sort.localeCompare(b.sort));
+  return { list: out, clashes, jSoon, look: look.filter((x) => !out.some((o) => o.key === x.key)) };
+}
+const lookRow = (x) => '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a><button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>';
+// Cards stand alone; rows next to each other share one panel.
+function poolHTML(items) {
+  let h = '', rows = '';
+  const flush = () => { if (rows) h += '<section class="sec panel hlook"><ul class="items">' + rows + '</ul></section>'; rows = ''; };
+  for (const x of items) { if (x.card) { flush(); h += x.card(); } else rows += x.row(); }
+  flush(); return h;
+}
+// The top of a module's tab: what isn't sorted yet in that module (REV-69).
+function notSortedHTML(mod) {
+  if (S.mode === 'loading') return '';
+  const l = needsPool(meMember()).list.filter((x) => x.mod === mod); if (!l.length) return '';
+  return '<div class="notsorted"><div class="sechead"><h2>Not sorted yet</h2><span class="meta">' + l.length + '</span></div>' + poolHTML(l.slice(0, 5)) + (l.length > 5 ? '<p class="note">' + (l.length - 5) + ' more on Home.</p>' : '') + '</div>';
+}
+// Coming up: the next week, the next trip, projects and later dates, in date order, one line each.
+function comingUp(ctx, clashes, look) {
+  const d0 = todayStart(), td = ymd(d0), rows = [];
+  for (let i = 1; i <= 7; i++) {
+    const d = addDays(d0, i), k = ymd(d), evs = eventsOn(d).filter((e) => e.type !== 'trip' && !e.jrny), prev = addDays(d, -1);
+    const bt = breakTag(d) && breakTag(d) !== breakTag(prev) ? breakTag(d) + ' start' + (/s$/.test(breakTag(d)) ? '' : 's') : '';
+    const tr = tripOn(k), trStart = tr && tr.date === k, cl = clashes.filter((c) => c.date === k).length;
+    if (!evs.length && !bt) continue;
+    if (tr && !trStart && !evs.length) continue;
+    const names = evs.slice(0, 2).map((e) => (e.time ? fmtT(e.time) + ' ' : '') + e.title);
+    rows.push({ sort: k, when: i === 1 ? 'Tomorrow' : DOW[d.getDay()].slice(0, 3) + ' ' + d.getDate(), title: names.join(', ') + (evs.length > 2 ? ' +' + (evs.length - 2) + ' more' : '') || bt, sub: [names.length && bt, cl && (cl === 1 ? '1 clash' : cl + ' clashes')].filter(Boolean).join(' · '), href: '#week' });
+  }
+  const t = nextTrip();
+  if (t && Math.round((parse(t.date) - d0) / 864e5) <= 60) {
+    const todos = tripTodos(t), pack = S.todos.filter((x) => x.trip === t.id && isPack(x)), n = Math.round((parse(t.date) - d0) / 864e5);
+    rows.push({ sort: t.date, when: n <= 0 ? 'Now' : fmtDL(t.date), title: t.title + ' trip ' + tripWhen(t), sub: [todos.length && todos.filter((x) => x.done).length + ' of ' + todos.length + ' to-dos done', pack.length && pack.filter((x) => x.done).length + ' of ' + pack.length + ' packed', !t.bookings && 'no bookings saved yet'].filter(Boolean).join(' · '), href: '#trips' });
+  }
+  projects().filter((p) => !p.done && p.target).forEach((p) => { const pr = P.progress(p, S.todos); rows.push({ sort: p.target, when: fmtDL(p.target), title: p.title, sub: (pr.total ? pr.done + ' of ' + pr.total + ' done' : 'No steps yet') + ' · project target', href: '#project-' + p.id }); });
+  look.forEach((x) => rows.push({ ...x }));
+  rows.sort((a, b) => a.sort.localeCompare(b.sort));
+  const shown = S.upAll ? rows : rows.slice(0, 8);
+  return rows.length ? '<section class="sec panel hlook hup"><ul class="items">' + shown.map((x) => x.key ? lookRow(x) : '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + (x.sub ? '<span class="sn">' + esc(x.sub) + '</span>' : '') + '</a></li>').join('') + '</ul>' +
+    (rows.length > 8 ? '<button class="linkish" data-upall="1">' + (S.upAll ? 'Show fewer' : 'Show ' + (rows.length - 8) + ' more') + '</button>' : '') + '</section>' : '<section class="sec panel"><p class="empty">Nothing coming up in the next week.</p></section>';
+}
 function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const clashes = H.findClashes(ctx), jrny = journeysToPlan(J.PLAN_AHEAD), jSoon = jrny.filter((f) => Math.round((parse(f.date) - d) / 864e5) <= J.NEEDS_YOU);
-  const look = jrny.filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; })
-    .concat(H.lookAhead(ctx)).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, 6);
-  const due = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).sort(todoSort);
-  const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
-  const f = briefFacts(me, clashes, due, sugs, look, jSoon.length);
+  const pool = needsPool(me), { clashes, jSoon } = pool, list = pool.list;
+  // Journeys further off than Needs you still show in Coming up, with their suggestion.
+  const later = journeysToPlan(J.PLAN_AHEAD).filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; });
+  const look = later.concat(pool.look).sort((a, b) => a.sort.localeCompare(b.sort));
+  const due = list.filter((x) => x.todo).map((x) => x.todo), sugs = list.filter((x) => x.sug).map((x) => x.sug);
+  const f = briefFacts(me, clashes, due, sugs, look.slice(0, 6), jSoon.length);
+  f.needs = list.length;
   const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V && saved.slot === briefSlot();
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
-  const evs = eventsOn(d), dinner = mealName(mealOn(d)), dueToday = due.length;
+  // In the evening, once today's plans are over, Today turns into Tomorrow.
+  const eve = now.getHours() >= 18, nowM = now.getHours() * 60 + now.getMinutes();
+  const evs = eventsOn(d), left = evs.filter((e) => !e.time || +e.time.slice(0, 2) * 60 + +e.time.slice(3, 5) >= nowM - 60);
+  const showTm = eve && !left.length, day = showTm ? addDays(d, 1) : d, dk = ymd(day), dayEvs = showTm ? eventsOn(day) : evs;
+  const dinner = mealName(mealOn(day)), dueN = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= dk).length;
   const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '">' + face(m) + esc(m.name) + '</button>').join('') + '</div></div>' : '';
-  const needs = jSoon.map(journeyCard).join('') + clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
+  const top = S.needsAll ? list : list.slice(0, 3), rest = list.length - top.length;
+  const moreTxt = rest > 0 ? list.slice(3, 5).map((x) => x.todo ? x.todo.text : x.sug ? x.sug.text : x.look ? x.look.title : '').filter(Boolean).join(' · ') : '';
   return '<div class="home">' +
     '<div class="hhero"><div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
     '<section class="panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos and the modules you use') + '</p>' + pick + '</section></div>' +
     '<div class="grid2"><div>' +
+    '<div class="sechead"><h2>Needs you</h2>' + (list.length ? '<span class="meta">' + (rest > 0 ? top.length + ' of ' + list.length : list.length) + '</span>' : '') + '</div>' +
+      (list.length ? poolHTML(top) + (rest > 0 ? '<button class="linkish hmore" data-needsall="1">' + rest + ' more' + (moreTxt ? ': ' + esc(moreTxt) + (rest > 2 ? '…' : '') : '') + '</button>' : S.needsAll && list.length > 3 ? '<button class="linkish hmore" data-needsall="1">Show fewer</button>' : '') : '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
+    '<section class="sec panel htoday"><div class="sechead"><h2>' + (showTm ? 'Tomorrow' : 'Today') + '</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
+      (dayEvs.length ? '<ul class="sched">' + dayEvs.map((e) => evRow(e, day, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary ' + (showTm ? 'tomorrow' : 'today') + '.</p>') +
+      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || (awayTrip(dk) ? 'Away' : 'Not planned')) + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due ' + (showTm ? 'by tomorrow' : 'today') + '</span><b>' + (dueN ? dueN + (dueN === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
     wxHTML() +
-    '<section class="sec panel htoday"><div class="sechead"><h2>Today</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
-      (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary today.</p>') +
-      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || (awayTrip(td) ? 'Away' : 'Not planned')) + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
     '</div><div>' +
-    '<div class="sechead"><h2>Needs you</h2>' + (f.needs ? '<span class="meta">' + f.needs + '</span>' : '') + '</div>' + (needs || '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
-    '<div class="sechead"><h2>Next 7 days</h2><a class="linkish" href="#week">Week</a></div>' + weekHTML(ctx, clashes) +
-    tripHTML() + projectsHomeHTML() +
-    (look.length ? '<div class="sechead"><h2>Worth thinking about</h2></div><section class="sec panel hlook"><ul class="items">' + look.map((x) => '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a><button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>').join('') + '</ul></section>' : '') +
+    '<div class="sechead"><h2>Coming up</h2><a class="linkish" href="#week">Week</a></div>' + comingUp(ctx, clashes, look) +
     '</div></div></div>';
 }
 function homeTownSettings() {
@@ -1638,7 +1681,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
   if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
   if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
   if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
@@ -1673,6 +1716,8 @@ document.addEventListener('click', (e) => {
   if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
   if (t.dataset.newrecipe) { openDlg('events', { id: uid(), type: 'recipe', title: '', ingredients: '', link: '', tags: '', notes: '' }, true); return; }
   if (t.dataset.meal) { const [k, sl = 'dinner'] = t.dataset.meal.split('|'), ex = mealAt(k, sl); openDlg('events', ex || { id: mealId(k, sl), type: 'meal', date: k, slot: sl, recipe: '', title: '' }, !ex); return; }
+  if (t.dataset.needsall) { S.needsAll = !S.needsAll; render(); return; }
+  if (t.dataset.upall) { S.upAll = !S.upAll; render(); return; }
   if (t.dataset.mslots) { S.mealSlots = true; render(); return; }
   if (t.dataset.mwk) { const v = +t.dataset.mwk; mealOff = v === 0 ? 0 : mealOff + v; render(); return; }
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }

@@ -186,6 +186,14 @@ export function lookAhead(ctx) {
 // A plain version, always available, built from the same facts Claude gets.
 export function plainBrief(f) {
   const s = [];
+  if (f.eve && f.tomorrow && !f.family.length) {
+    const t = f.tomorrow.evs;
+    s.push(t.length ? 'Tomorrow: ' + list(t.slice(0, 3).map((e) => e.title + (e.time ? ' at ' + e.time : ''))) + (t.length > 3 ? ' and ' + (t.length - 3) + ' more' : '') + '.' : 'Nothing in the diary tomorrow.');
+    if (f.tomorrow.dayType) s.push(f.tomorrow.dayType);
+    if (f.needs) s.push(f.needs === 1 ? 'One thing needs you.' : f.needs + ' things need you.');
+    if (f.trip) s.push(f.trip + '.');
+    return s.join(' ');
+  }
   if (f.dayType) s.push(f.dayType);
   const n = f.mine.length, fam = f.family.length;
   if (n) s.push((f.me ? 'You have ' : 'There ' + (n === 1 ? 'is ' : 'are ')) + n + (n === 1 ? ' thing' : ' things') + (f.started ? ' still' : '') + ' on today' + (f.mine[0].time ? ', ' + (n === 1 ? 'at ' : 'starting at ') + f.mine[0].time : '') + '.');

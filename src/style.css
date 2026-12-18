@@ -675,3 +675,10 @@ form.add:not(.townForm):focus-within>input:first-child,form.add:not(.townForm):h
 .wd.meal h3 .htag{margin-left:6px}
 
 .hrec{margin:8px 0 0;font-size:14px}
+
+/* Home and module tops: one ranked "Needs you" list, then Coming up (REV-69) */
+.hmore{display:block;margin:-4px 0 16px;text-align:left}
+.notsorted{margin-bottom:8px}
+.hup .hwhen{min-width:64px}
+/* the first headings sit on the dark hero's lower edge */
+.home .grid2>div>.sechead:first-child h2,.home .grid2>div>.sechead:first-child .meta,.home .grid2>div>.sechead:first-child .linkish{color:#fff;position:relative}
