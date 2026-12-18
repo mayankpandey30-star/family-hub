@@ -8,6 +8,7 @@ import * as H from './home.js';
 import * as PK from './packing.js';
 import * as GR from './groceries.js';
 import * as M from './modules.js';
+import * as P from './projects.js';
 
 // No family's names live in the code. Try-it-out mode starts with one person; a new family starts with
 // the person who set it up, and everyone else is added on the Family tab.
@@ -309,7 +310,7 @@ const todoSort = (a, b) => ((a.due || '9') + (a.time || '')).localeCompare((b.du
 function todoItem(t, inTrip) {
   const td = ymd(new Date()), tm = ymd(addDays(new Date(), 1));
   const due = t.due ? '<span class="meta' + (todoLate(t) ? ' late' : '') + '">' + esc(t.due === td ? 'Today' : t.due === tm ? 'Tomorrow' : fmtD(t.due)) + (t.time ? ' ' + esc(fmtT(t.time)) : '') + '</span>' : '';
-  return '<li class="it' + (t.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(t.id) + '"' + (t.done ? ' checked' : '') + ' aria-label="Done"><span class="tx" data-edit="todos" data-id="' + esc(t.id) + '">' + esc(t.text) + '<span class="who">' + whoTags(t) + (inTrip === true ? '' : tripTag(t)) + '</span></span>' + due + '<button class="x" data-del="todos" data-id="' + esc(t.id) + '" aria-label="Delete">×</button></li>';
+  return '<li class="it' + (t.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(t.id) + '"' + (t.done ? ' checked' : '') + ' aria-label="Done"><span class="tx" data-edit="todos" data-id="' + esc(t.id) + '">' + esc(t.text) + '<span class="who">' + whoTags(t) + (inTrip === true ? '' : tripTag(t) + projTag(t)) + '</span></span>' + due + '<button class="x" data-del="todos" data-id="' + esc(t.id) + '" aria-label="Delete">×</button></li>';
 }
 
 
@@ -345,31 +346,89 @@ function vWeek() {
 }
 // The To-dos tab can be narrowed to one category: a list name (Home, School…) or 'trip:<id>'.
 S.todoCat = '';
-const todoCatOf = (t) => (t.trip ? 'trip:' + t.trip : t.list || 'Home');
+const todoCatOf = (t) => (t.trip ? 'trip:' + t.trip : t.project ? 'proj:' + t.project : t.list || 'Home');
 const upcomingTrips = () => { const td = ymd(new Date()); return trips().filter((t) => tripEnd(t) >= td); };
 function vTodos() {
-  const all = S.todos.filter((t) => !isPack(t) && !isGroc(t) && (!t.trip || tripById(t.trip)));
-  const lists = [...new Set([...LISTS, ...all.filter((t) => !t.trip).map((t) => t.list || 'Home')])];
+  const all = S.todos.filter((t) => !isPack(t) && !isGroc(t) && (!t.trip || tripById(t.trip)) && (!t.project || projById(t.project)));
+  const lists = [...new Set([...LISTS, ...all.filter((t) => !t.trip && !t.project).map((t) => t.list || 'Home')])];
   const tripCats = trips().filter((t) => all.some((x) => x.trip === t.id) || S.todoCat === 'trip:' + t.id);
-  if (S.todoCat && !lists.includes(S.todoCat) && !tripCats.some((t) => 'trip:' + t.id === S.todoCat)) S.todoCat = '';
+  const projCats = projects().filter((p) => all.some((x) => x.project === p.id && !x.done) || S.todoCat === 'proj:' + p.id);
+  if (S.todoCat && !lists.includes(S.todoCat) && !tripCats.some((t) => 'trip:' + t.id === S.todoCat) && !projCats.some((p) => 'proj:' + p.id === S.todoCat)) S.todoCat = '';
   const cat = S.todoCat, sel = S.who === 'all' ? 'all' : S.who;
   const shown = all.filter((t) => forWho(t) && (!cat || todoCatOf(t) === cat));
   const now = new Date(), td = ymd(now), tm = ymd(addDays(now, 1)), sun = ymd(addDays(mondayOf(now), 6));
   const groups = [['Overdue', (t) => t.due && t.due < td], ['Today', (t) => t.due === td], ['Tomorrow', (t) => t.due === tm], ['Later this week', (t) => t.due > tm && t.due <= sun], ['Later', (t) => t.due > sun], ['No date', (t) => !t.due]];
   const open = shown.filter((t) => !t.done).sort(todoSort), done = shown.filter((t) => t.done);
-  const tagCat = (t) => (cat || t.trip ? '' : '<span class="ltag">' + esc(t.list || 'Home') + '</span>');
+  const tagCat = (t) => (cat || t.trip || t.project ? '' : '<span class="ltag">' + esc(t.list || 'Home') + '</span>');
   const row = (t) => todoItem(t, !!cat).replace('<span class="who">', '<span class="who">' + tagCat(t));
   const sec = (title, it, extra) => '<section class="panel tgroup' + (title === 'Overdue' ? ' overdue' : '') + '"><div class="sechead"><h3>' + title + ' <span class="meta">' + it.length + '</span></h3>' + (extra || '') + '</div><ul class="items">' + it.map(row).join('') + '</ul></section>';
   const body = groups.map(([title, f]) => { const it = open.filter(f); return it.length ? sec(title, it) : ''; }).join('') +
     (done.length ? sec('Done', done, '<button class="btn small ghost" data-clear="done">Clear done</button>') : '');
   const chip = (v, label) => '<button class="chip" data-tcat="' + esc(v) + '" aria-pressed="' + (cat === v) + '">' + label + '</button>';
-  const catBar = '<div class="chips tcats">' + chip('', 'All') + lists.map((l) => chip(l, esc(l))).join('') + tripCats.map((t) => chip('trip:' + t.id, esc(t.title) + ' trip')).join('') + '</div>';
+  const catBar = '<div class="chips tcats">' + chip('', 'All') + lists.map((l) => chip(l, esc(l))).join('') + tripCats.map((t) => chip('trip:' + t.id, esc(t.title) + ' trip')).join('') + projCats.map((p) => chip('proj:' + p.id, esc(p.title))).join('') + '</div>';
   const curTrip = cat.startsWith('trip:') ? tripById(cat.slice(5)) : null;
   return '<div class="sechead"><h2>To-dos</h2></div>' + catBar +
-    '<form class="add" id="addTodo"><input name="text" placeholder="Add a to-do…" required aria-label="To-do"><select name="list" aria-label="Category">' + lists.map((l) => '<option' + (cat === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + upcomingTrips().concat(curTrip && !upcomingTrips().includes(curTrip) ? [curTrip] : []).map((t) => '<option value="trip:' + esc(t.id) + '"' + (cat === 'trip:' + t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
+    '<form class="add" id="addTodo"><input name="text" placeholder="Add a to-do…" required aria-label="To-do"><select name="list" aria-label="Category">' + lists.map((l) => '<option' + (cat === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + upcomingTrips().concat(curTrip && !upcomingTrips().includes(curTrip) ? [curTrip] : []).map((t) => '<option value="trip:' + esc(t.id) + '"' + (cat === 'trip:' + t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + projects().filter((p) => !p.done || cat === 'proj:' + p.id).map((p) => '<option value="proj:' + esc(p.id) + '"' + (cat === 'proj:' + p.id ? ' selected' : '') + '>' + esc(p.title) + '</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
     (cat ? '' : sugPanel(sugFor(null), { limit: 6 })) +
-    (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
+    (cat.startsWith('proj:') && projById(cat.slice(5)) ? '<p class="note"><a href="#project-' + esc(cat.slice(5)) + '">Open the project</a></p>' : '') + (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
     '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>';
+}
+/* ---------- projects (Planner): a goal with its own to-dos, target date, notes and progress (see projects.js) ---------- */
+S.projOpen = '';
+const projects = () => S.events.filter(P.isProject).sort(P.projectSort);
+const projById = (id) => (id ? S.events.find((e) => e.id === id && P.isProject(e)) : null);
+function projTag(x) { const p = projById(x.project); return p ? '<a class="ttag" href="#project-' + esc(p.id) + '" title="Part of the project ' + esc(p.title) + '">' + esc(p.title) + '</a>' : ''; }
+const projBar = (pr) => '<span class="hbar" role="img" aria-label="' + pr.done + ' of ' + pr.total + ' done"><span style="width:' + pr.pct + '%"></span></span>';
+const projWho = (p) => (whoArr(p).length ? whoArr(p).map(mem).filter(Boolean).map((m) => m.name).join(', ') : 'Everyone');
+const projWhen = (p) => (p.target ? 'By ' + fmtD(p.target) + ' · ' + P.targetWhen(p, ymd(new Date())) : 'No target date');
+// Deleting a project takes its to-dos with it; Undo puts everything back.
+function deleteProject(p) {
+  const kids = S.todos.filter((x) => x.project === p.id);
+  kids.forEach((x) => del('todos', x.id, true)); del('events', p.id, true);
+  if (S.projOpen === p.id) location.hash = '#projects';
+  toast(p.title + (kids.length ? ' and its ' + kids.length + (kids.length === 1 ? ' to-do' : ' to-dos') : '') + ' deleted', () => { put('events', p); kids.forEach((x) => put('todos', x)); });
+}
+// The project gaps for Home's "Worth thinking about": each says what's wrong and what to do.
+function projectLook() {
+  const td = ymd(new Date()), done = new Set(sugRec().done || []);
+  return projects().flatMap((p) => P.projectGaps(p, S.todos, td)).filter((g) => !done.has(g.key))
+    .map((g) => ({ ...g, when: 'Project', href: '#project-' + g.key.split(':')[1] }));
+}
+function projectsHomeHTML() {
+  const l = projects().filter((p) => !p.done).slice(0, 3); if (!l.length) return '';
+  return '<div class="sechead"><h2>Projects</h2><a class="linkish" href="#projects">All projects</a></div><section class="sec panel hproj"><ul class="items">' + l.map((p) => {
+    const pr = P.progress(p, S.todos), next = P.projectTodos(p, S.todos).filter((t) => !t.done).sort(todoSort)[0];
+    return '<li class="it"><a class="tx" href="#project-' + esc(p.id) + '">' + esc(p.title) + '<span class="sn">' + esc(pr.total ? pr.done + ' of ' + pr.total + ' done' : 'No steps yet') + (p.target ? ' · target ' + esc(fmtD(p.target)) : '') + (next ? ' · Next: ' + esc(next.text) : '') + '</span>' + (pr.total ? projBar(pr) : '') + '</a></li>';
+  }).join('') + '</ul></section>';
+}
+function vProjects() {
+  const p = projById(S.projOpen);
+  if (S.projOpen && p) return projectPage(p);
+  const all = projects(), act = all.filter((x) => !x.done && forWho(x)), fin = all.filter((x) => x.done && forWho(x));
+  const card = (x) => {
+    const pr = P.progress(x, S.todos), next = P.projectTodos(x, S.todos).filter((t) => !t.done).sort(todoSort)[0], late = x.target && x.target < ymd(new Date()) && pr.open;
+    return '<a class="panel proj" href="#project-' + esc(x.id) + '"><div class="sechead"><h3>' + esc(x.title) + '</h3><span class="meta' + (late ? ' late' : '') + '">' + esc(projWhen(x)) + '</span></div>' +
+      '<p class="note">' + esc(projWho(x)) + ' · ' + esc(pr.total ? pr.done + ' of ' + pr.total + (pr.total === 1 ? ' to-do done' : ' to-dos done') : 'No steps yet') + '</p>' + projBar(pr) +
+      (next ? '<p class="hnext"><b>Next:</b> ' + esc(next.text) + (next.due ? ' · ' + esc(fmtD(next.due)) : '') + '</p>' : '') + '</a>';
+  };
+  return '<div class="sechead"><h2>Projects</h2><button class="btn" data-newproj="1">+ Project</button></div>' +
+    '<p class="note">A project is something bigger than one to-do, such as redoing the garden or planning a party. Its steps are ordinary to-dos, so they show in To-dos too.</p>' +
+    (act.length ? '<div class="projs">' + act.map(card).join('') + '</div>' : '<div class="panel"><p class="empty">' + (all.length ? 'Nothing open right now.' : 'No projects yet. Start one with a name and, if there is one, a date it needs to be done by.') + '</p></div>') +
+    (fin.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:600;min-height:44px">Finished (' + fin.length + ')</summary><ul class="items">' + fin.map((x) => '<li class="it"><a class="tx" href="#project-' + esc(x.id) + '">' + esc(x.title) + '<span class="sn">' + esc(P.progress(x, S.todos).total + ' to-dos') + '</span></a></li>').join('') + '</ul></details>' : '');
+}
+function projectPage(p) {
+  const td = ymd(new Date()), pr = P.progress(p, S.todos), l = P.projectTodos(p, S.todos);
+  const open = l.filter((t) => !t.done).sort(todoSort), done = l.filter((t) => t.done);
+  const gaps = P.projectGaps(p, S.todos, td).filter((g) => g.rule !== 'steps');
+  return '<p class="note"><a href="#projects">← All projects</a></p>' +
+    '<div class="sechead"><div><h2>' + esc(p.title) + (p.done ? ' <span class="meta">Finished</span>' : '') + '</h2><p class="note">' + esc(projWhen(p)) + ' · ' + esc(projWho(p)) + '</p></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-edit="events" data-id="' + esc(p.id) + '">Edit</button><button class="btn small' + (p.done || (pr.total && !pr.open) ? '' : ' ghost') + '" data-projdone="' + esc(p.id) + '">' + (p.done ? 'Reopen' : 'Mark finished') + '</button></div></div>' +
+    '<section class="panel sec"><div class="hprog" style="grid-template-columns:1fr"><div><span class="meta">Progress</span><b>' + (pr.total ? pr.done + ' of ' + pr.total + (pr.total === 1 ? ' to-do done' : ' to-dos done') : 'No steps yet') + '</b>' + projBar(pr) + '</div></div></section>' +
+    gaps.map((g) => '<section class="panel sec pgap"><p class="hsrc warn">Worth a look</p><h3>' + esc(g.title) + '</h3><p class="note">' + esc(g.sub) + '</p></section>').join('') +
+    (p.notes ? '<section class="panel sec"><span class="wlab">Notes</span><p class="pnotes">' + esc(p.notes) + '</p></section>' : '') +
+    '<form class="add" id="addPTodo" data-proj="' + esc(p.id) + '"><input name="text" placeholder="' + (l.length ? 'Add a step…' : 'First step, such as “Measure the garden”') + '" required aria-label="Step"><select name="who" aria-label="Who">' + '<option value="">Anyone</option>' + S.members.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select><input type="date" name="due" aria-label="Due (optional)"' + (p.target ? ' max="' + esc(p.target) + '"' : '') + '><button class="btn">Add</button></form>' +
+    (open.length ? '<section class="panel tgroup"><div class="sechead"><h3>To do <span class="meta">' + open.length + '</span></h3></div><ul class="items">' + open.map((t) => todoItem(t, true)).join('') + '</ul></section>' : !l.length ? '<div class="panel"><p class="empty">Break it into steps. Two or three small to-dos are enough to get going, and each can have a day and a person.</p></div>' : '') +
+    (done.length ? '<section class="panel tgroup"><div class="sechead"><h3>Done <span class="meta">' + done.length + '</span></h3></div><ul class="items">' + done.map((t) => todoItem(t, true)).join('') + '</ul></section>' : '');
 }
 function vFamily() {
   return '<div class="sechead"><h2>Your family</h2></div><p class="note">Add everyone in the family, change the names and pick a colour for each person, then press Save. A role such as Mum, Dad, Son or Daughter helps the briefing and what-to-wear tips. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
@@ -1124,6 +1183,8 @@ function briefFacts(me, clashes, due, sugs, look) {
     ...due.slice(0, 5).map((x) => '[' + day(x.due) + '] To-do ' + (x.due < td ? 'overdue' : 'due') + ': ' + x.text + ' (' + who(x) + ')'),
     ...sugs.slice(0, 4).map((s) => '[' + day(s.date) + '] Suggested to-do: ' + s.text + (s.on && s.on !== s.date ? ' (the event itself is ' + day(s.on) + ')' : '')),
     trip ? '[' + day(t.date) + '] Trip: ' + trip + '.' : '',
+    ...projects().filter((p) => !p.done && p.target && p.target <= ymd(addDays(d, 30))).map((p) => { const pr = P.progress(p, S.todos); return '[' + day(p.target) + '] Project target: ' + p.title + ', ' + pr.done + ' of ' + pr.total + ' to-dos done.'; }),
+    ...projectLook().slice(0, 2).map((g) => '[' + day(ymd(d)) + '] Project needs a decision: ' + g.title + '. ' + g.sub),
     ...look.slice(0, 4).map((x) => '[' + day(x.sort) + '] Further ahead: ' + x.title + (x.when && !/^\d/.test(x.when) ? ' (' + x.when + ')' : '')),
   ].filter(Boolean);
   return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length, trip, lines };
@@ -1155,7 +1216,7 @@ function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const clashes = H.findClashes(ctx), look = H.lookAhead(ctx);
+  const clashes = H.findClashes(ctx), look = H.lookAhead(ctx).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort));
   const due = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
   const f = briefFacts(me, clashes, due, sugs, look);
@@ -1175,7 +1236,7 @@ function homeHTML() {
     '</div><div>' +
     '<div class="sechead"><h2>Needs you</h2>' + (f.needs ? '<span class="meta">' + f.needs + '</span>' : '') + '</div>' + (needs || '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
     '<div class="sechead"><h2>Next 7 days</h2><a class="linkish" href="#week">Week</a></div>' + weekHTML(ctx, clashes) +
-    tripHTML() +
+    tripHTML() + projectsHomeHTML() +
     (look.length ? '<div class="sechead"><h2>Worth thinking about</h2></div><section class="sec panel hlook"><ul class="items">' + look.map((x) => '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a><button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>').join('') + '</ul></section>' : '') +
     '</div></div></div>';
 }
@@ -1184,7 +1245,7 @@ function homeTownSettings() {
   return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : 'Used for the weather and what to wear on Home. ') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
 }
 
-const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, house: vHouse, family: vFamily, board: vBoard };
+const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, projects: vProjects, house: vHouse, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -1202,19 +1263,20 @@ function render() {
   for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.nav === navId ? 'page' : 'false');
   $('moreBtn').setAttribute('aria-current', $('moreSheet').querySelector('[data-nav="' + navId + '"]') ? 'page' : 'false');
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.nav === navId ? 'page' : 'false');
-  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addPTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
-  $('view').innerHTML = (['today', 'week', 'todos'].includes(S.view) ? plannerNav() : '') + VIEWS[S.view]();
+  $('view').innerHTML = (M.PLANNER_STRIP.includes(S.view) ? plannerNav() : '') + VIEWS[S.view]();
 }
 
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
-  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? (V.isCelebration(o) ? 'birthday or anniversary' : 'House date') : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? (V.isCelebration(o) ? 'birthday or anniversary' : 'House date') : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : o.type === 'project' ? 'project' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (o.type === 'vault') h += vaultForm(o, picks);
   else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
+  else if (o.type === 'project') h += '<label for="f_t">Project</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Redo the garden, a birthday party, sort the loft…" required><label for="f_g">Target date (optional)</label><input type="date" id="f_g" name="target" value="' + esc(o.target) + '">' + picks.replace('Leave everyone unticked for a whole-family item.', 'Who’s on it? Leave everyone unticked for a whole-family project.') + '<label for="f_n">Notes</label><textarea id="f_n" name="notes" rows="5" placeholder="Ideas, links, measurements, who to call…">' + esc(o.notes) + '</textarea>';
   else if (o.type === 'recipe') h += '<label for="f_t">Name</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_i">Ingredients (one per line)</label><textarea id="f_i" name="ingredients" rows="7">' + esc(o.ingredients) + '</textarea><label for="f_k">Link (optional)</label><input id="f_k" name="link" type="url" value="' + esc(o.link) + '" placeholder="https://"><label for="f_g">Tags (optional, comma separated)</label><input id="f_g" name="tags" value="' + esc(o.tags) + '" placeholder="Quick, Vegetarian"><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
   else if (o.type === 'meal') h += '<p class="note">' + esc(fmtD(o.date)) + '</p><label for="f_p">From your recipes</label><select id="f_p" name="recipe"><option value="">None</option>' + recipes().map((r) => '<option value="' + esc(r.id) + '"' + (o.recipe === r.id ? ' selected' : '') + '>' + esc(r.title) + '</option>').join('') + '</select><label for="f_t">Or type it</label><input id="f_t" name="title" value="' + esc(o.recipe ? '' : o.title) + '" placeholder="' + esc(SLOT_PH[slotOf(o)]) + '"><p class="note">Leave both empty to clear it.' + (autoGroc() ? ' A recipe’s ingredients go on the Groceries list.' : '') + '</p>';
   else if (c === 'events') h += '<label for="f_t">What</label><input id="f_t" name="title" value="' + esc(o.title) + '" required><label for="f_d">Date</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required><div class="row2"><div><label for="f_s">Starts</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '"></div><div><label for="f_e">Ends</label><input type="time" id="f_e" name="end" value="' + esc(o.end) + '"></div></div>' + picks +
@@ -1223,6 +1285,7 @@ function openDlg(c, obj, isNew, opts = {}) {
   if (c === 'todos' && isGroc(o)) h += '<label for="f_t">Item</label><input id="f_t" name="text" value="' + esc(o.text) + '" required>' + (grocFor(o) ? '<p class="note">For ' + esc(grocFor(o)) + '</p>' : '');
   else if (c === 'todos') h += '<label for="f_t">To-do</label><input id="f_t" name="text" value="' + esc(o.text) + '" required><div class="row2"><div><label for="f_l">List</label><input id="f_l" name="list" value="' + esc(o.list || 'Home') + '" list="lists"><datalist id="lists">' + LISTS.map((l) => '<option value="' + l + '">').join('') + '</datalist></div><div><label for="f_d">Due</label><input type="date" id="f_d" name="due" value="' + esc(o.due) + '"></div></div>' + (isPack(o) ? '' : '<label for="f_s">Remind me at (optional)</label><input type="time" id="f_s" name="time" value="' + esc(o.time) + '">') + picks;
   if (c === 'todos' && !isGroc(o)) h += tripSel;
+  if (c === 'todos' && !isGroc(o) && !isPack(o)) { const ps = projects().filter((p) => !p.done || p.id === o.project); if (ps.length) h += '<label for="f_pj">Project</label><select id="f_pj" name="project"><option value="">Not part of a project</option>' + ps.map((p) => '<option value="' + esc(p.id) + '"' + (o.project === p.id ? ' selected' : '') + '>' + esc(p.title) + '</option>').join('') + '</select>'; }
   h += '<div class="acts">' + (isNew || opts.noDelete ? '' : '<button type="button" class="btn danger" id="dDel">Delete</button>') + '<button type="button" class="btn ghost" id="dCancel">Cancel</button><button class="btn" value="save">Save</button></div>';
   df.innerHTML = h; try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } setTimeout(() => $('f_t')?.focus(), 30);
 }
@@ -1233,13 +1296,15 @@ df.addEventListener('submit', (e) => {
   if (cur.c === 'todos' && !o.due) o.time = '';
   if (cur.c === 'todos' && isGroc(cur.obj) && normI(o.text) !== normI(cur.obj.text)) { delete o.auto; delete o.parts; delete o.key; } // renamed by hand: the app won't take it off
   if (fd.has('trip')) { if (o.trip) { if (cur.c === 'todos') o.list = 'Trip'; } else { delete o.trip; if (o.list === 'Trip') o.list = 'Home'; } }
+  if (fd.has('project') && !o.project) delete o.project;
+  if (o.type === 'project') { o.done = !!cur.obj.done; if (!o.created) o.created = Date.now(); }
   if (o.type === 'trip') { delete o.auto; o.repeat = 'daily'; o.time = ''; o.end = ''; if (!o.until || o.until < o.date) o.until = o.date; }
   if (o.type === 'vault') { o.every = +o.every || 0; o.lead = +o.lead || 0; o.noYear = V.isCelebration(o) && fd.has('noYear'); }
   if (o.type === 'meal' && o.recipe) o.title = '';
   if (o.type === 'meal' && !o.recipe && !o.title) { const had = S.events.some((x) => x.id === o.id); dlg.close(); cur = null; if (had) del('events', o.id); return; }
   const after = cur.after; put(cur.c, o); dlg.close(); cur = null; if (after) after(o);
 });
-df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; if (obj.type === 'trip') { S.todos.filter((x) => x.trip === obj.id).forEach((x) => del('todos', x.id)); } del(c, obj.id); } });
+df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close(); cur = null; } if (e.target.id === 'dDel' && cur) { const { c, obj } = cur; dlg.close(); cur = null; if (obj.type === 'trip') { S.todos.filter((x) => x.trip === obj.id).forEach((x) => del('todos', x.id)); } if (obj.type === 'project') { deleteProject(obj); return; } del(c, obj.id); } });
 
 /* ---------- the Vault: birthdays, renewals, expiry dates and check-ups (see vault.js) ---------- */
 // Vault items are items records (kind events, type vault). Birthdays and anniversaries also show as all-day
@@ -1345,7 +1410,9 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone]'); if (!t) return;
+  if (t.dataset.newproj) { openDlg('events', { id: uid(), type: 'project', title: '', target: '', who: [], notes: '', done: false, created: Date.now() }, true, { after: (p) => { location.hash = '#project-' + p.id; } }); return; }
+  if (t.dataset.projdone) { const p = projById(t.dataset.projdone); if (p) { put('events', { ...p, done: !p.done, doneAt: !p.done ? Date.now() : 0 }); toast(p.done ? p.title + ' is open again' : p.title + ' is finished. Well done!', () => put('events', p)); } return; }
   if (t.dataset.famadd) { document.activeElement?.blur(); const used = new Set(S.members.map((m) => m.color)); S.members = [...S.members, { id: nextPersonId(), name: 'New person', color: COLOURS.find((c) => !used.has(c)) || COLOURS[S.members.length % COLOURS.length], role: '' }]; render(); const ins = $('view').querySelectorAll('#famForm input[name^=n]'); ins[ins.length - 1]?.select(); toast('Type their name, then press Save family.'); return; }
   if (t.dataset.famdel) { const gone = S.members.find((m) => m.id === t.dataset.famdel), before = S.members; if (!gone) return; document.activeElement?.blur(); saveMembers(S.members.filter((m) => m.id !== gone.id)); toast(gone.name + ' removed. Their diary entries and to-dos are kept for everyone.', () => saveMembers(before)); return; }
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
@@ -1408,7 +1475,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.calpick) { const ids = selectedCals().map((c) => c.id).filter((x) => x !== t.dataset.calpick); if (t.checked) ids.push(t.dataset.calpick); S.calSel = ids; saveCalPrefs(); S.ahead.at = 0; Promise.all([loadCalEvents(), loadAhead()]).then(render, gFail); return; }
   if (t.dataset.calwho) { S.calMap[t.dataset.calwho] = t.value; saveCalPrefs(); t.blur(); render(); return; }
   if (t.dataset.autogroc) { put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', autoGroc: t.checked }); toast(t.checked ? 'Planned recipes will add their ingredients' : 'Groceries will only change when you add things'); return; }
-  if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked }); }
+  if (t.dataset.tog) { const o = S[t.dataset.tog].find((x) => x.id === t.dataset.id); if (o) put(t.dataset.tog, { ...o, done: t.checked, doneAt: t.checked ? Date.now() : 0 }); }
 });
 async function authSubmit(f, fd) {
   S.authErr = ''; S.authMsg = '';
@@ -1439,7 +1506,8 @@ document.addEventListener('submit', (e) => {
   const f = e.target; if (f.id === 'dform') return; e.preventDefault(); const fd = new FormData(f);
   if (['authForm', 'resetForm', 'pwForm'].includes(f.id)) { authSubmit(f, fd); return; }
   if (['joinForm', 'createForm'].includes(f.id)) { setupSubmit(f, fd); return; }
-  if (f.id === 'addTodo') { const w = fd.get('who'); const ls = String(fd.get('list') || 'Home'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), ...(ls.startsWith('trip:') ? { trip: ls.slice(5), list: 'Trip' } : { list: ls }), who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', time: fd.get('due') ? String(fd.get('time') || '') : '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
+  if (f.id === 'addPTodo') { const w = fd.get('who'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), project: f.dataset.proj, list: 'Home', who: w ? [w] : [], due: String(fd.get('due') || ''), time: '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addPTodo [name=text]')?.focus(); return; }
+  if (f.id === 'addTodo') { const w = fd.get('who'); const ls = String(fd.get('list') || 'Home'); put('todos', { id: uid(), text: String(fd.get('text')).trim(), ...(ls.startsWith('trip:') ? { trip: ls.slice(5), list: 'Trip' } : ls.startsWith('proj:') ? { project: ls.slice(5), list: 'Home' } : { list: ls }), who: w && w !== 'all' ? [w] : [], due: fd.get('due') || '', time: fd.get('due') ? String(fd.get('time') || '') : '', done: false, created: Date.now() }); document.activeElement.blur(); render(); $('view').querySelector('#addTodo [name=text]')?.focus(); }
   if (f.id === 'addGroc') {
     const text = String(fd.get('text') || '').trim(); if (!text) return;
     if (openGroc().some((x) => normI(x.text) === normI(text))) toast('“' + text + '” is already on the list');
@@ -1460,9 +1528,10 @@ document.addEventListener('submit', (e) => {
 function route() {
   let h = location.hash.slice(1); if (h === 'reminders') h = 'todos'; if (M.ALIAS[h]) { h = M.ALIAS[h]; history.replaceState(null, '', location.pathname + location.search + '#' + h); }
   if (h === 'groceries' || h === 'recipes') { S.mealTab = h; h = 'meals'; } else if (h === 'meals') S.mealTab = 'plan';
+  if (h.startsWith('project-')) { S.projOpen = decodeURIComponent(h.slice(8)); h = 'projects'; } else if (h === 'projects') S.projOpen = '';
   if (h === 'add' || h === 'add-shared') { QA.open(h === 'add-shared'); history.replaceState(null, '', location.pathname + location.search + '#' + (S.view || 'home')); h = S.view; }
   S.view = VIEWS[h] ? h : 'home';
-  if (['today', 'week', 'todos'].includes(S.view) && S.planView !== S.view) { S.planView = S.view; try { localStorage.setItem('fh-planview', S.view); } catch (e) {} }
+  if (M.PLANNER_STRIP.includes(S.view) && S.planView !== S.view) { S.planView = S.view; try { localStorage.setItem('fh-planview', S.view); } catch (e) {} }
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // a focused box on the old tab mustn't hold up the new one
   if (S.view !== 'board' && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   render(); applyWake(); boardActive(); window.scrollTo(0, 0);
