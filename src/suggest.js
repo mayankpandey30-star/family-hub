@@ -115,6 +115,7 @@ export function suggest({ today, occ, trips, ai, skip, items, mail, vault }) {
   for (const e of occ || []) {
     if (!(e.date > td) || daysBetween(td, e.date) > LOOK_AHEAD) continue;
     const k = evKey(e); if (seenEv.has(k)) continue; seenEv.add(k);
+    if (e.jrny) continue; // a journey to the airport the app planned: the flight has its own suggestions
     const r = ruleFor(e);
     if (r && (!e.rec || r.routine)) { r.make(e).forEach((s, i) => push(r.id + ':' + k + ':' + i, s, e, 'rule')); continue; }
     for (const [i, s] of (aiMap.get(k) || []).entries()) push('ai:' + k + ':' + i, s, e, 'ai');
@@ -133,6 +134,7 @@ export function forClaude({ today, occ, asked }) {
   const td = ymd(today), done = new Set(asked || []), out = [], seen = new Set();
   for (const e of occ || []) {
     if (!(e.date > td) || daysBetween(td, e.date) > LOOK_AHEAD || e.rec || e.trip) continue;
+    if (e.jrny) continue;
     const k = evKey(e); if (seen.has(k) || done.has(k) || ruleFor(e)) continue; seen.add(k);
     if (String(e.title || '').trim().length < 3 || /^\(busy\)$/i.test(e.title)) continue;
     out.push({ key: k, title: short(e.title, 120), notes: short(e.notes, 200), date: e.date, time: e.time || '' });

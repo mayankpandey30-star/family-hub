@@ -666,3 +666,12 @@ form.add:not(.townForm):not(:focus-within):has(>input:first-child:placeholder-sh
 form.add:not(.townForm):not(:focus-within):has(>input:first-child:placeholder-shown){display:block}
 form.add:not(.townForm)>input:first-child{border-radius:999px;padding-left:40px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%238a8f99' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E") no-repeat 14px center}
 form.add:not(.townForm):focus-within>input:first-child,form.add:not(.townForm):has(>input:first-child:not(:placeholder-shown))>input:first-child{grid-column:1/-1}
+
+/* links between modules */
+.mpack{font-size:12px;color:var(--mute);margin:-4px 0 6px}
+.wpack{display:block;font-size:12px;color:var(--mute);margin-top:4px}
+.lunchrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}
+.lunchrow .wlab{margin-right:4px}
+.wd.meal h3 .htag{margin-left:6px}
+
+.hrec{margin:8px 0 0;font-size:14px}

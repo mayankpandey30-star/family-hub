@@ -10,6 +10,7 @@ import { evIcon } from './evicons.js';
 import * as GR from './groceries.js';
 import * as M from './modules.js';
 import * as P from './projects.js';
+import * as J from './journeys.js';
 
 // No family's names live in the code. Try-it-out mode starts with one person; a new family starts with
 // the person who set it up, and everyone else is added on the Family tab.
@@ -271,7 +272,7 @@ function occurs(e, d) {
   if (r === 'termweekly') return d.getDay() === s.getDay() && !breakOn(d);
   return false;
 }
-const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat(gEventsOn(d), celebrationsOn(d)).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+const eventsOn = (d) => S.events.filter((e) => forWho(e) && occurs(e, d)).concat(gEventsOn(d), celebrationsOn(d), houseDatesOn(d)).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
 const optMembers = (sel, allLabel) => '<option value="all"' + (sel === 'all' || !sel ? ' selected' : '') + '>' + allLabel + '</option>' + S.members.map((m) => '<option value="' + esc(m.id) + '"' + (sel === m.id ? ' selected' : '') + '>' + esc(m.name) + '</option>').join('');
 
 /* ---------- header ---------- */
@@ -340,7 +341,7 @@ function vToday() {
 function planExtras(d, k) {
   const ms = SLOTS.map(([sl, l]) => [sl, l, mealName(mealAt(k, sl))]).filter(([sl, , nm]) => nm || sl === 'dinner'), multi = ms.length > 1;
   const due = S.todos.filter((t) => t.due === k && !isGroc(t) && forWho(t)).sort(todoSort).map((t) => ['todos', t, t.text + (t.time ? ' · ' + fmtT(t.time) : '')]);
-  let h = '<div class="wplan">' + (modOn('meals') ? '<div class="wsec"><span class="wlab">' + (multi ? 'Meals' : 'Dinner') + '</span>' + ms.map(([sl, l, nm]) => '<button class="wdin' + (nm ? '' : ' empty') + '" data-meal="' + k + '|' + sl + '">' + (nm ? (multi ? '<span class="wsl">' + l + '</span>' : '') + esc(nm) : 'Plan dinner') + '</button>').join('') + '</div>' : '');
+  let h = '<div class="wplan">' + (modOn('meals') ? '<div class="wsec"><span class="wlab">' + (multi ? 'Meals' : 'Dinner') + '</span>' + ms.map(([sl, l, nm]) => '<button class="wdin' + (nm ? '' : ' empty') + '" data-meal="' + k + '|' + sl + '">' + (nm ? (multi ? '<span class="wsl">' + l + '</span>' : '') + esc(nm) : awayTrip(k) ? 'Away' : 'Plan dinner') + '</button>').join('') + (packedOn(d).length ? '<span class="wpack">Packed lunch: ' + esc(packedOn(d).map((m) => m.name).join(', ')) + '</span>' : '') + '</div>' : '');
   if (due.length) h += '<div class="wsec"><span class="wlab">Due</span>' + due.map(([c, o, tx]) => '<label class="cb' + (o.done ? ' on' : '') + '"><input type="checkbox" data-tog="' + c + '" data-id="' + esc(o.id) + '"' + (o.done ? ' checked' : '') + '><span>' + esc(tx) + '</span></label>').join('') + '</div>';
   return h + '</div>';
 }
@@ -383,6 +384,77 @@ function vTodos() {
     '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>' +
     // Suggestions come after the family's own list, so the list is what you see first (REV-68).
     (cat ? '' : sugPanel(sugFor(null), { limit: 3 }));
+}
+/* ---------- links between modules ---------- */
+// Each link shows only when both of its modules are on, and the data stays in the module that owns it.
+//   School + Meals: packed-lunch days (set per child on School) show in the meal plan and the week, and
+//                   offer the lunch-box basics for the shopping list.
+//   Trips + Meals:  days the whole family is away show "Away" instead of asking for meals, and meals
+//                   planned for those days are pointed out with a one-tap clear (their groceries go too).
+//   House + Planner: renewal and expiry dates show in the diary, week and board on the day (Planner is
+//                   always on, so this needs House only). Their to-dos were already suggested.
+//   School + Planner: holidays and school routines were already in the diary.
+const linkOn = (a, b) => modOn(a) && modOn(b);
+// The whole family is away on k. The first and last days of a trip are travel days, so they still count
+// as home days for meals.
+function awayTrip(k) {
+  if (!linkOn('trips', 'meals')) return null;
+  const t = trips().find((x) => x.date < k && k < tripEnd(x)); if (!t) return null;
+  const w = whoArr(t);
+  return !w.length || S.members.every((m) => w.includes(m.id)) ? t : null;
+}
+const lunchDays = (id) => (termsRec()?.lunches || {})[id] || [];
+// Who needs a packed lunch on day d: their packed-lunch weekday, in term time, and not away on a trip.
+function packedOn(d) {
+  if (!linkOn('school', 'meals')) return [];
+  const wd = d.getDay(); if (wd === 0 || wd === 6 || breakOn(d)) return [];
+  const t = tripOn(ymd(d));
+  return S.members.filter((m) => lunchDays(m.id).includes(wd) && !(t && (!whoArr(t).length || whoArr(t).includes(m.id))));
+}
+function setLunch(id, wd, on) {
+  const r = termsRec() || {}, l = { ...(r.lunches || {}) }, s = new Set(l[id] || []);
+  if (on) s.add(wd); else s.delete(wd);
+  l[id] = [...s].sort();
+  put('events', { ...r, id: TERM_ID, type: 'terms', title: 'School term dates', breaks: r.breaks || [], lunches: l });
+}
+function weekLunches(mon) {
+  const td = ymd(todayStart()), out = [];
+  for (let i = 0; i < 7; i++) { const d = addDays(mon, i); if (ymd(d) < td) continue; for (const m of packedOn(d)) out.push({ m, d }); }
+  return out;
+}
+const LUNCH_BASICS = ['Bread or wraps', 'Sandwich fillings', 'Fruit for lunch boxes', 'Lunch-box snacks'];
+function lunchPanel(mon) {
+  const l = weekLunches(mon), key = 'lunchgroc:' + ymd(mon);
+  if (!l.length || (sugRec().done || []).includes(key)) return '';
+  const by = S.members.map((m) => [m, l.filter((x) => x.m.id === m.id).map((x) => DOW[x.d.getDay()].slice(0, 3))]).filter(([, ds]) => ds.length).map(([m, ds]) => m.name + ' ' + ds.join(', ')).join(' · ');
+  return '<div class="panel sec groc lunchp"><div><h3>' + l.length + (l.length === 1 ? ' packed lunch in ' : ' packed lunches in ') + esc(weekWord(mon)) + '</h3><p class="note">' + esc(by) + '. Add the lunch-box basics to Groceries?</p></div><div class="acts" style="margin:0"><button class="btn small" data-lunchgroc="' + ymd(mon) + '">Add them</button><button class="x" data-sugno="' + esc(key) + '" aria-label="Not needed" title="Not needed">×</button></div></div>';
+}
+function addLunchGroc(mon) {
+  const have = new Set(openGroc().map((t) => normI(t.text))), added = [];
+  for (const x of LUNCH_BASICS) if (!have.has(normI(x))) { const t = { id: uid(), text: x, list: GROC, who: [], due: '', done: false, created: Date.now(), lunch: mon }; added.push(t); put('todos', t); }
+  markSuggestions(['lunchgroc:' + mon], true);
+  toast(added.length ? added.length + ' lunch-box basics added to Groceries' : 'They’re already on the list', added.length ? () => added.forEach((t) => del('todos', t.id, true)) : null);
+}
+// Meals planned for days the whole family is away (from today on).
+function awayMeals(mon) {
+  const td = ymd(todayStart()), out = [];
+  for (let i = 0; i < 7; i++) { const k = ymd(addDays(mon, i)); if (k < td || !awayTrip(k)) continue; for (const [s] of SLOTS) { const m = mealAt(k, s); if (m && mealName(m)) out.push(m); } }
+  return out;
+}
+function awayPanel(mon) {
+  const l = awayMeals(mon); if (!l.length) return '';
+  const t = awayTrip(l[0].date);
+  return '<div class="panel sec groc awayp"><div><h3>' + l.length + (l.length === 1 ? ' meal planned' : ' meals planned') + ' while you’re away</h3><p class="note">The whole family is on the ' + esc(t.title) + ' trip then. Clearing ' + (l.length === 1 ? 'it' : 'them') + ' takes ' + (l.length === 1 ? 'its' : 'their') + ' ingredients off Groceries too.</p></div><button class="btn small" data-clearaway="' + ymd(mon) + '">Clear ' + (l.length === 1 ? 'it' : 'them') + '</button></div>';
+}
+// House dates on the day itself, in the diary, the week and the board.
+function houseDatesOn(d) {
+  if (!modOn('house')) return [];
+  const k = ymd(d);
+  return vaultItems().filter((v) => !V.isCelebration(v) && forWho(v) && V.nextDate(v, d) === k).map((v) => {
+    const c = V.catOf(v), verb = c.expires ? 'runs out' : c.renews ? 'renews' : 'due';
+    const title = c.name === 'Car' && v.title ? c.label + ' ' + verb + ' · ' + v.title : vName(v) + ' ' + verb;
+    return { id: v.id, title, date: k, time: '', end: '', who: whoArr(v), type: 'vault' };
+  });
 }
 /* ---------- projects (Planner): a goal with its own to-dos, target date, notes and progress (see projects.js) ---------- */
 S.projOpen = '';
@@ -572,11 +644,12 @@ function vMealPlan() {
   const used = new Set(S.events.filter((e) => e.type === 'meal' && e.slot && e.slot !== 'dinner' && e.date >= ymd(addDays(today, -30))).map((e) => e.slot));
   const allSlots = S.mealSlots || used.size > 0;
   const cards = [...Array(7)].map((_, i) => {
-    const d = addDays(mon, i), k = ymd(d);
-    // Past days only show what was planned. Breakfast, lunch and snacks show when they're planned that
-    // day, when the family has planned them in the last month, or after "Plan other meals too" (REV-68).
-    const shown = k < td ? SLOTS.filter(([s]) => mealName(mealAt(k, s))) : SLOTS.filter(([s]) => s === 'dinner' || allSlots || mealName(mealAt(k, s)));
-    return '<div class="wd meal' + (k === td ? ' today' : '') + (k < td ? ' past' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span></h3><div class="mslots">' + (shown.length ? '' : '<p class="mnone">Nothing planned</p>') + shown.map(([s, l]) => {
+    const d = addDays(mon, i), k = ymd(d), pk = k >= td ? packedOn(d) : [], aw = awayTrip(k), tr = linkOn('trips', 'meals') ? tripOn(k) : null;
+    // Past days, and days the family is away, only show what was planned. Breakfast, lunch and snacks show
+    // when they're planned that day, when the family has planned them in the last month, or after
+    // "Plan breakfast, lunch and snacks too" (REV-68).
+    const shown = k < td || aw ? SLOTS.filter(([s]) => mealName(mealAt(k, s))) : SLOTS.filter(([s]) => s === 'dinner' || allSlots || mealName(mealAt(k, s)));
+    return '<div class="wd meal' + (k === td ? ' today' : '') + (k < td ? ' past' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span>' + (tr ? '<span class="htag">' + esc(tr.title) + '</span>' : '') + '</h3>' + (pk.length ? '<p class="mpack">Packed lunch · ' + esc(pk.map((m) => m.name).join(', ')) + '</p>' : '') + '<div class="mslots">' + (shown.length ? '' : '<p class="mnone">' + (aw ? 'Away' : 'Nothing planned') + '</p>') + shown.map(([s, l]) => {
       const m = mealAt(k, s), r = mealRecipe(m), nm = mealName(m);
       return '<div class="mslot' + (nm ? '' : ' mfree') + '"><span class="wlab">' + l + '</span>' + (nm
         ? '<button class="mealname" data-meal="' + k + '|' + s + '">' + esc(nm) + (r && tagList(r).length ? '<small>' + esc(tagList(r).join(' · ')) + '</small>' : '') + '</button>' + (r?.link ? '<a class="mlink" href="' + esc(r.link) + '" target="_blank" rel="noopener" aria-label="Open the ' + esc(nm) + ' recipe">↗</a>' : '')
@@ -585,7 +658,7 @@ function vMealPlan() {
   }).join('');
   const n = openGroc().length, miss = weekMissing(mon).length;
   return '<div class="sechead mweek"><h3>' + MON[mon.getMonth()] + ' ' + mon.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-mwk="-1">← Prev</button><button class="btn small ghost" data-mwk="0">Today</button><button class="btn small ghost" data-mwk="1">Next →</button></div></div>' +
-    '<div class="week">' + cards + '</div>' + (allSlots ? '' : '<p class="note"><button class="linkish" data-mslots="1">Plan breakfast, lunch and snacks too</button></p>') +
+    '<div class="week">' + cards + '</div>' + (allSlots ? '' : '<p class="note"><button class="linkish" data-mslots="1">Plan breakfast, lunch and snacks too</button></p>') + awayPanel(mon) + lunchPanel(mon) +
     '<a class="panel sec groc" href="#groceries"><div><h3>Groceries</h3><p class="note">' + (n ? n + (n === 1 ? ' thing' : ' things') + ' to buy' : 'Nothing to buy yet') + (miss ? ' · ' + miss + ' for meals in ' + weekWord(mon) + ' not on the list' : autoGroc() ? ' · planned recipes add their ingredients' : '') + '</p></div><span class="btn small ghost">Open list</span></a>';
 }
 // Which planned meals a grocery item is for, such as "Lasagne Tue 500g, Chilli Fri 400g". Amounts are
@@ -610,7 +683,7 @@ function vGroceries() {
   const mon = mealStart(), miss = weekMissing(mon);
   const open = openGroc().sort((a, b) => (a.created || 0) - (b.created || 0)), got = S.todos.filter((t) => isGroc(t) && t.done);
   return '<form class="add addgroc" id="addGroc"><input name="text" placeholder="Add something to buy…" required aria-label="Something to buy" autocomplete="off"><button class="btn">Add</button></form>' +
-    (miss.length ? '<div class="panel sec groc"><div><h3>' + miss.length + ' for meals in ' + weekWord(mon) + ' not on the list</h3><p class="note">' + esc(miss.slice(0, 6).map((x) => x.text).join(', ')) + (miss.length > 6 ? ' and ' + (miss.length - 6) + ' more' : '') + '</p></div><button class="btn small" data-groc="' + ymd(mon) + '">Add them</button></div>' : '') +
+    (miss.length ? '<div class="panel sec groc"><div><h3>' + miss.length + ' for meals in ' + weekWord(mon) + ' not on the list</h3><p class="note">' + esc(miss.slice(0, 6).map((x) => x.text).join(', ')) + (miss.length > 6 ? ' and ' + (miss.length - 6) + ' more' : '') + '</p></div><button class="btn small" data-groc="' + ymd(mon) + '">Add them</button></div>' : '') + lunchPanel(mon) +
     '<section class="panel sec"><div class="sechead"><h3>To buy <span class="meta">' + open.length + '</span></h3></div>' + (open.length ? '<ul class="items">' + open.map(grocRow).join('') + '</ul>' : '<p class="empty">Nothing to buy. Add things above, or plan meals from your recipes and their ingredients appear here.</p>') + '</section>' +
     (got.length ? '<section class="panel sec tgroup"><div class="sechead"><h3>Ticked <span class="meta">' + got.length + '</span></h3><button class="btn small ghost" data-clear="groc">Clear ticked</button></div><ul class="items">' + got.map(grocRow).join('') + '</ul></section>' : '') +
     '<div class="panel sec"><label class="switch"><input type="checkbox" data-autogroc="1"' + (autoGroc() ? ' checked' : '') + '> Add ingredients when a recipe is planned</label><p class="note">Ingredients a meal no longer needs come off again. Anything you type in yourself stays until you tick it or remove it.</p></div>';
@@ -997,7 +1070,8 @@ function vSchool() {
     const mine = sch.filter((e) => { const a = whoArr(e); return !a.length || a.includes(m.id); }).sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
     return '<section class="panel tt"><div class="sechead"><h3>' + face(m) + ' ' + esc(m.name) + '</h3><button class="btn small ghost" data-new="events" data-repeat="schoolday" data-for="' + esc(m.id) + '">+ Add</button></div>' +
       (mine.length ? '<div class="ttgrid">' + WD.map((wd) => '<div><h4>' + DOW[wd].slice(0, 3) + '</h4>' + (mine.filter((e) => onDay(e, wd)).map((e) => '<button class="we" style="--c:' + esc(m.color) + '" data-edit="events" data-id="' + esc(e.id) + '"><small>' + (e.time ? esc(fmtT(e.time)) : 'All day') + '</small>' + esc(e.title) + '</button>').join('') || '<p class="empty">Nothing extra</p>') + '</div>').join('') + '</div>'
-        : '<p class="empty">No routine yet. Add drop-off, pickup, PE or clubs, and pick “School days” or “Weekly in term time” so they skip the holidays.</p>') + '</section>';
+        : '<p class="empty">No routine yet. Add drop-off, pickup, PE or clubs, and pick “School days” or “Weekly in term time” so they skip the holidays.</p>') +
+      (modOn('meals') ? '<div class="lunchrow"><span class="wlab">Packed lunch on</span>' + WD.map((wd) => '<button class="chip" data-lunch="' + esc(m.id) + '|' + wd + '" aria-pressed="' + lunchDays(m.id).includes(wd) + '">' + DOW[wd].slice(0, 3) + '</button>').join('') + '</div>' : '') + '</section>';
   }).join('');
   const upcoming = bl.filter((b) => b.end >= td), past = bl.length - upcoming.length;
   const bRow = (b) => '<li class="it"><span class="tx">' + esc(b.name || 'School holiday') + '<span class="sn">' + (b.start === b.end ? esc(fmtD(b.start)) : esc(fmtD(b.start)) + ' to ' + esc(fmtD(b.end))) + '</span></span><button class="x" data-delbreak="' + esc(b.start + '|' + (b.name || '')) + '" aria-label="Remove ' + esc(b.name || 'holiday') + '">×</button></li>';
@@ -1128,7 +1202,7 @@ document.addEventListener('visibilitychange', applyWake);
 // Each grown-up's briefing for the day is kept in another (type homebrief), so it's written once a day per
 // person, whichever device they open. Which family member a login is: members[].login holds the login's id.
 const HOMESET_ID = 'home-settings', BRIEF_ID = 'home-brief';
-const BRIEF_V = 2; // raise to have today's briefings written again after a change to the facts or the prompt
+const BRIEF_V = 3; // raise to have today's briefings written again after a change to the facts or the prompt
 const homeSet = () => S.events.find((e) => e.id === HOMESET_ID) || {};
 const briefRec = () => S.events.find((e) => e.id === BRIEF_ID) || {};
 S.wx = { state: 'idle', key: '', data: null };
@@ -1164,6 +1238,8 @@ const homeCtx = () => ({
   usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
   vaultAhead: () => vaultVisible().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
+  // Who is away on a trip that day (after the day they leave). A trip with nobody named is the whole family.
+  awayOn: (k) => new Set(trips().filter((t) => t.date < k && k <= tripEnd(t)).flatMap((t) => (whoArr(t).length ? whoArr(t) : S.members.map((m) => m.id)))),
 });
 const WXI = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -1214,54 +1290,153 @@ function tripHTML() {
     '<div class="hprog"><div><span class="meta">Bookings</span><b>' + (t.bookings ? 'Saved' : 'None yet') + '</b>' + bar(t.bookings ? 1 : 0, 1) + '</div><div><span class="meta">To-dos</span><b>' + todos.filter((x) => x.done).length + ' of ' + todos.length + '</b>' + bar(todos.filter((x) => x.done).length, todos.length) + '</div><div><span class="meta">Packing</span><b>' + pack.filter((x) => x.done).length + ' of ' + pack.length + '</b>' + bar(pack.filter((x) => x.done).length, pack.length) + '</div></div>' +
     (next ? '<p class="hnext"><b>Next:</b> ' + esc(next.text) + (next.due ? ' · ' + esc(fmtD(next.due)) : '') + '</p>' : !todos.length ? '<p class="hnext">No trip to-dos yet. <a href="#trips">See what’s often needed</a></p>' : '') + '</section>';
 }
+/* ---------- getting to the airport (see journeys.js) ---------- */
+// One shared record (kind events, type journeys) keeps how the family chose to get to each flight:
+// plans[flight key] = {how, by, ev (diary event id), todo (to-do id), at}. "It's sorted" uses the suggestions' done keys.
+const JRN_ID = 'journeys';
+const jRec = () => S.events.find((e) => e.id === JRN_ID) || {};
+let hfMemo = { at: 0, v: [] };
+function homeFlights() {
+  if (Date.now() - hfMemo.at < 1000) return hfMemo.v; // asked for several times in one render
+  const d0 = todayStart(), today = eventsOn(d0).map((e) => ({ ...e, who: whoArr(e) }));
+  const finder = finderRec()?.bookings || [];
+  hfMemo = { at: Date.now(), v: J.homeFlights({ bookings: finder, diary: today.concat(diaryOcc()), trips: trips(), home: homeSet().town || null, today: new Date() }) };
+  return hfMemo.v;
+}
+// "you", or names: "Ania, Eli and Avi", "you and Eli". Nobody named means the whole family.
+function travellers(f, me) {
+  const ms = f.who.map(mem).filter(Boolean); if (!ms.length) return { ms: S.members, words: 'everyone', you: !!me };
+  const you = !!me && ms.some((m) => m.id === me.id), names = ms.filter((m) => !me || m.id !== me.id).map((m) => m.name);
+  return { ms, you, words: H.list(you ? ['you', ...names] : names) };
+}
+function journeyAdvice(f, me) {
+  const tr = travellers(f, me), going = new Set(tr.ms.map((m) => m.id));
+  // Who can't drive: anyone already away by then, or flying out earlier the same day.
+  const away = new Set([...homeCtx().awayOn(f.date), ...homeFlights().filter((g) => g.date === f.date && g.time < f.time).flatMap((g) => (g.who.length ? g.who : S.members.map((m) => m.id)))]);
+  const home = S.members.filter((m) => !H.isKid(m) && !going.has(m.id) && !away.has(m.id)).sort((a, b) => (me && b.id === me.id) - (me && a.id === me.id));
+  const t = tripById(f.tripId), nights = t ? Math.round((parse(tripEnd(t)) - parse(f.date)) / 864e5) : null;
+  return { tr, home, rec: J.recommend(f, { going: tr.ms, home, nights, isKid: H.isKid }) };
+}
+const jKey = (f) => 'home:jrny:' + f.key;
+// A plan counts while its diary entry is still there: delete the entry and the question comes back.
+const jPlans = () => Object.fromEntries(Object.entries(jRec().plans || {}).filter(([, p]) => S.events.some((e) => e.id === p.ev)));
+function journeysToPlan(maxDays) {
+  const now = new Date(), done = new Set(sugRec().done || []), plans = jPlans();
+  return homeFlights().filter((f) => !plans[f.key] && !done.has(jKey(f)) && !J.departed(f.leave || f, now) && Math.round((parse(f.date) - todayStart()) / 864e5) <= maxDays);
+}
+const howLabel = (how, by) => (how === 'lift' ? (mem(by)?.name || 'Someone') + ' drives them' : J.HOW[how].label);
+function journeyCard(f) {
+  const me = meMember(), { tr, home, rec } = journeyAdvice(f, me), when = f.date === ymd(new Date()) ? 'Today' : f.date === ymd(addDays(new Date(), 1)) ? 'Tomorrow' : fmtD(f.date);
+  const btn = (how, by, label) => '<button class="btn small' + (rec.how === how && (how !== 'lift' || rec.by === by) ? '' : ' ghost') + '" data-jhow="' + esc(f.key) + '" data-how="' + how + '"' + (by ? ' data-by="' + esc(by) + '"' : '') + '>' + esc(label) + '</button>';
+  const opts = [...home.map((m) => btn('lift', m.id, (me && m.id === me.id ? 'I’ll' : m.name) + ' drive' + (me && m.id === me.id ? '' : 's'))), btn('drive', '', 'Drive and park'), btn('taxi', '', 'Taxi'), btn('train', '', 'Train or coach')];
+  const timing = 'Flight ' + fmtT(f.time) + (f.no ? ' (' + f.no + ')' : '') + '. Be at ' + J.airportName(f) + ' by ' + fmtT(f.arrive.time) + (f.beThere === 180 ? ' for a long-haul flight' : '') + '.' +
+    (f.leave ? ' It’s about ' + J.dur(f.travel) + ' by car from home, so leave by ' + fmtT(f.leave.time) + (f.leave.date !== f.date ? ' the day before' : '') + '.' : f.airport ? '' : ' Add your home town in Family to get a leave-by time.');
+  return '<section class="sec panel hclash hjrny"><p class="hsrc">' + svgI('<path d="M2 16l20-6-20-6 3 6-3 6z"/><path d="M5 10h8"/>', 15) + 'Getting to the airport · ' + esc(when) + '</p>' +
+    '<h3>How ' + (tr.you && tr.words === 'you' ? 'are you' : 'are ' + esc(tr.words)) + ' getting to ' + esc(J.airportName(f)) + (f.to ? ' for the flight to ' + esc(f.to) : '') + '?</h3>' +
+    '<p class="note">' + esc(timing) + ' <a href="' + esc(J.mapsLink(f, 'driving')) + '" target="_blank" rel="noopener">Driving route</a> · <a href="' + esc(J.mapsLink(f, 'transit')) + '" target="_blank" rel="noopener">Public transport</a></p>' +
+    '<p class="hrec"><b>Suggested: ' + esc(rec.how === 'lift' ? (me && rec.by === me.id ? 'you drive them' : howLabel('lift', rec.by)) : J.HOW[rec.how].label.toLowerCase()) + '.</b> ' + esc(rec.why) + '</p>' +
+    '<div class="acts">' + opts.join('') + '<button class="btn small ghost" data-sugno="' + esc(jKey(f)) + '">It’s sorted</button></div></section>';
+}
+// Choosing puts the journey in the diary (and a to-do to book parking, a taxi or tickets), all undoable.
+function planJourney(key, how, by) {
+  const f = homeFlights().find((x) => x.key === key); if (!f) return;
+  const me = meMember(), tr = travellers(f, null), names = H.list(tr.ms.map((m) => m.name)), ap = J.airportName(f);
+  const start = f.leave || f.arrive, mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  const back = how === 'lift' && f.leave && f.travel ? mins(f.leave.time) + 2 * f.travel : null;
+  const ev = { id: uid(), jrny: key, title: how === 'lift' ? 'Drive ' + (tr.words === 'everyone' ? 'everyone' : names) + ' to ' + ap : (f.leave ? 'Leave for ' : 'Be at ') + ap + ' (' + J.flightName(f).trim() + ')', date: start.date, time: start.time,
+    end: back != null && back < 1440 ? pad(Math.floor(back / 60)) + ':' + pad(back % 60) : f.leave ? f.arrive.time : '', who: [...new Set([...(how === 'lift' && by ? [by] : []), ...f.who])], repeat: 'none',
+    notes: howLabel(how, by) + '. Flight ' + fmtT(f.time) + ', be at ' + ap + ' by ' + fmtT(f.arrive.time) + '.' };
+  const h = J.HOW[how], due = h.todo ? (() => { const d = ymd(addDays(parse(f.date), -h.lead)), td = ymd(new Date()); return d < td ? td : d; })() : '';
+  const todo = h.todo ? { id: uid(), text: h.todo(f), list: f.tripId ? 'Trip' : 'Home', due, time: '', who: me && !H.isKid(me) ? [me.id] : [], done: false, created: Date.now(), ...(f.tripId ? { trip: f.tripId } : {}) } : null;
+  const r0 = jRec();
+  put('events', ev); if (todo) put('todos', todo);
+  put('events', { ...r0, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans: { ...(r0.plans || {}), [key]: { how, by: by || '', ev: ev.id, todo: todo ? todo.id : '', at: Date.now() } } });
+  toast('In the diary: ' + ev.title + ', ' + fmtD(ev.date) + ' ' + fmtT(ev.time) + (todo ? '. To-do added: ' + todo.text : ''), () => {
+    del('events', ev.id, true); if (todo) del('todos', todo.id, true);
+    const r = jRec(), plans = { ...(r.plans || {}) }; delete plans[key]; put('events', { ...r, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans });
+  });
+}
+// The briefing's view of each flight: what's planned, or that nothing is yet.
+function journeyFacts(day, me) {
+  const now = new Date(), plans = jPlans(), out = [], gone = [];
+  for (const f of homeFlights()) {
+    if (J.departed(f, now)) { if (f.no) gone.push(f.no.replace(/\s/g, '')); continue; }
+    const n = Math.round((parse(f.date) - todayStart()) / 864e5), p = plans[f.key], tr = travellers(f, me);
+    const base = 'Flight ' + J.flightName(f).trim() + ' from ' + J.airportName(f) + ' at ' + fmtT(f.time) + ' (travelling: ' + tr.words + ')';
+    if (p) { if (n <= 2) out.push('[' + day(f.date) + '] ' + base + '. Getting there: ' + howLabel(p.how, p.by).replace(/ them$/, '') + (f.leave ? ', leave home by ' + fmtT(f.leave.time) : ', be at the airport by ' + fmtT(f.arrive.time)) + '.'); continue; }
+    if (n > NEEDS_DAYS) continue;
+    if (J.departed(f.leave || f.arrive, now)) { out.push('[' + day(f.date) + '] ' + base + '. It is past the time to leave home, so they should already be on the way or at the airport.'); continue; }
+    const { rec } = journeyAdvice(f, me), by = rec.how === 'lift' ? (me && rec.by === me.id ? 'you drive them' : (mem(rec.by)?.name || 'someone at home') + ' drives them') : J.HOW[rec.how].label.toLowerCase();
+    out.push('[' + day(f.date) + '] ' + base + '. NOT PLANNED YET: how ' + (tr.words === 'you' ? 'you get' : 'they get') + ' to the airport' + (f.leave ? ' (leave home by about ' + fmtT(f.leave.time) + ')' : '') + '. Suggestion: ' + by + '. ' + rec.why);
+  }
+  return { lines: out.slice(0, 4), gone };
+}
+const NEEDS_DAYS = J.NEEDS_YOU;
 // The facts the briefing is written from, plain and short. The same facts make the plain version.
-function briefFacts(me, clashes, due, sugs, look) {
-  const d = todayStart(), td = ymd(d), evs = eventsOn(d), we = d.getDay() === 0 || d.getDay() === 6;
-  const nowM = new Date().getHours() * 60 + new Date().getMinutes(), left = evs.filter((e) => !e.time || (+e.time.slice(0, 2) * 60 + +e.time.slice(3, 5)) >= nowM - 30);
+// From 4 pm the briefing is the evening one: the rest of tonight, then tomorrow, so it's ready for the morning.
+const briefSlot = () => (new Date().getHours() >= 16 ? 'eve' : 'day');
+function briefFacts(me, clashes, due, sugs, look, jCount = 0) {
+  const d = todayStart(), td = ymd(d), evs = eventsOn(d), we = d.getDay() === 0 || d.getDay() === 6, eve = briefSlot() === 'eve';
+  const nowM = new Date().getHours() * 60 + new Date().getMinutes(), endM = (e) => (e.end ? +e.end.slice(0, 2) * 60 + +e.end.slice(3, 5) : +e.time.slice(0, 2) * 60 + +e.time.slice(3, 5) + 30);
+  // Only what's still to come: a flight that left this morning is no use in an evening briefing.
+  const left = evs.filter((e) => !e.time || endM(e) > nowM);
   const mine = (me ? left.filter((e) => whoArr(e).includes(me.id)) : left).map((e) => ({ title: e.title, time: e.time ? fmtT(e.time) : '' }));
   const bt = breakTag(d), hasTerms = modOn('school') && breaks().length > 0;
   const dayType = bt ? 'No school today (' + bt + ').' : we ? '' : hasTerms ? 'A school day.' : '';
   const t = nextTrip(); let trip = '';
   if (t) { const n = Math.round((parse(t.date) - d) / 864e5); if (n >= 0 && n <= 30) { const pack = S.todos.filter((x) => x.trip === t.id && isPack(x)); trip = t.title + ' is ' + tripWhen(t) + (n <= 7 && n > 0 && !pack.some((x) => x.done) ? ', and packing hasn’t started' : ''); } }
   const wx = S.wx.data ? H.weatherSummary(S.wx.data, fmtT) : null, tips = S.wx.data ? H.wearTips(S.wx.data, homeCtx()) : [];
-  const who = (e) => { const a = whoArr(e).map(mem).filter(Boolean).map((m) => m.name); return a.length ? a.join(', ') : 'everyone'; };
+  // Whose each thing is, from the reader's side: "you", names, or the whole family when nobody is named.
+  const who = (e) => { const a = whoArr(e); if (!a.length) return 'family'; return a.map((id) => (me && id === me.id ? 'you' : mem(id)?.name)).filter(Boolean).join(', '); };
   // Every fact carries its own day, worked out on this device in the family's own time zone, so the
   // briefing can't move something to the wrong day. (The first version sent suggestions without a date,
   // and Claude took a Monday pick-up to be today.)
   const tm = ymd(addDays(d, 1));
   const day = (k) => { if (!k) return 'no date'; const n = Math.round((parse(k) - d) / 864e5), nm = DOW[parse(k).getDay()] + ' ' + fmtDL(k); return k === td ? 'TODAY, ' + nm : k === tm ? 'tomorrow, ' + nm : n < 0 ? nm + ', ' + -n + (n === -1 ? ' day ago' : ' days ago') : nm + ', in ' + n + ' days'; };
+  const jf = journeyFacts(day, me);
+  // Flights are told through the journey facts (with who's really travelling), so diary copies are left out,
+  // and so is anything about a flight that has already gone (like checking in for it).
+  const flightTimes = new Set(homeFlights().map((f) => f.date + ' ' + f.time));
+  const diary = (k, list) => list.filter((e) => !flightTimes.has(k + ' ' + e.time) && e.type !== 'trip').map((e) => '[' + day(k) + '] Diary: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')');
+  const goneRe = jf.gone.length ? new RegExp('\\b(' + jf.gone.map((n) => n.slice(0, 2) + '\\s?' + n.slice(2)).join('|') + ')\\b', 'i') : null;
+  const away = homeCtx().awayOn(eve ? tm : td), awayNames = S.members.filter((m) => away.has(m.id)).map((m) => (me && m.id === me.id ? 'you' : m.name));
   const lines = [
     'Today is ' + DOW[d.getDay()] + ' ' + fmtDL(td, true) + '. Tomorrow is ' + DOW[parse(tm).getDay()] + ' ' + fmtDL(tm) + '. ' + (dayType || (we ? 'Weekend.' : '')),
-    wx ? '[' + day(td) + '] Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
+    awayNames.length ? '[' + day(eve ? tm : td) + '] Away on a trip: ' + H.list(awayNames) + '.' : '',
+    wx && !eve ? '[' + day(td) + '] Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
     ...tips.map((r) => '[' + day(H.wearDay() ? tm : td) + '] What to wear: ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
-    ...evs.map((e) => '[' + day(td) + '] Diary: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')'),
+    ...jf.lines,
+    ...diary(td, left),
+    ...(eve ? diary(tm, eventsOn(addDays(d, 1))) : []),
     ...clashes.map((c) => '[' + day(c.date) + '] Clash: ' + c.kidNames.join(' and ') + ' has ' + c.e.title + ' at ' + fmtT(c.e.time) + ' but ' + c.busy.map(({ g, b }) => g.name + ' has ' + b.title).join(' and ') + '.'),
     ...due.slice(0, 5).map((x) => '[' + day(x.due) + '] To-do ' + (x.due < td ? 'overdue' : 'due') + ': ' + x.text + ' (' + who(x) + ')'),
-    ...sugs.slice(0, 4).map((s) => '[' + day(s.date) + '] Suggested to-do: ' + s.text + (s.on && s.on !== s.date ? ' (the event itself is ' + day(s.on) + ')' : '')),
+    ...sugs.filter((s) => !(goneRe && goneRe.test(s.text + ' ' + (s.why || '')))).slice(0, 4).map((s) => '[' + day(s.date) + '] Suggested to-do: ' + s.text + (s.on && s.on !== s.date ? ' (the event itself is ' + day(s.on) + ')' : '')),
     trip ? '[' + day(t.date) + '] Trip: ' + trip + '.' : '',
+    packedOn(parse(tm)).length ? '[' + day(tm) + '] Packed lunch needed for ' + packedOn(parse(tm)).map((m) => m.name).join(' and ') + '.' : '',
     ...projects().filter((p) => !p.done && p.target && p.target <= ymd(addDays(d, 30))).map((p) => { const pr = P.progress(p, S.todos); return '[' + day(p.target) + '] Project target: ' + p.title + ', ' + pr.done + ' of ' + pr.total + ' to-dos done.'; }),
     ...projectLook().slice(0, 2).map((g) => '[' + day(ymd(d)) + '] Project needs a decision: ' + g.title + '. ' + g.sub),
     ...look.slice(0, 4).map((x) => '[' + day(x.sort) + '] Further ahead: ' + x.title + (x.when && !/^\d/.test(x.when) ? ' (' + x.when + ')' : '')),
   ].filter(Boolean);
-  return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length, trip, lines };
+  return { me, dayType, mine, family: left, started: left.length < evs.length, needs: clashes.length + due.length + sugs.length + jCount, trip, lines };
 }
 let briefBusy = false;
 async function maybeBrief(me, f) {
   if (S.mode !== 'db' || !me || H.isKid(me) || S.briefAi === false || briefBusy || new Date().getHours() < 5) return;
   if (S.g.state === 'loading' || S.wx.state === 'loading') return; // wait until the diary and weather are in
   const r0 = briefRec(), td = ymd(new Date());
-  if ((r0.b?.[me.id]?.d === td && r0.b[me.id].v === BRIEF_V) || Date.now() - (r0.asking?.[me.id] || 0) < 600000) return;
+  const slot = briefSlot();
+  if ((r0.b?.[me.id]?.d === td && r0.b[me.id].v === BRIEF_V && r0.b[me.id].slot === slot) || Date.now() - (r0.asking?.[me.id] || 0) < 600000) return;
   briefBusy = true;
   put('events', { ...r0, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', asking: { ...(r0.asking || {}), [me.id]: Date.now() } });
   try {
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), facts: f.lines }) });
+    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), minute: new Date().getMinutes(), slot, facts: f.lines }) });
     if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the plain briefing stays
     const j = await res.json().catch(() => ({}));
     if (!j.enabled) { S.briefAi = false; return; }
     if (!j.text) return;
     const r = briefRec();
-    put('events', { ...r, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', b: { ...(r.b || {}), [me.id]: { d: td, v: BRIEF_V, text: String(j.text).slice(0, 600), at: Date.now() } } });
+    put('events', { ...r, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', b: { ...(r.b || {}), [me.id]: { d: td, v: BRIEF_V, slot, text: String(j.text).slice(0, 600), at: Date.now() } } });
   } catch (e) { /* the plain briefing stays */ } finally { briefBusy = false; }
 }
 function vHome() {
@@ -1272,15 +1447,17 @@ function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const clashes = H.findClashes(ctx), look = H.lookAhead(ctx).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort));
+  const clashes = H.findClashes(ctx), jrny = journeysToPlan(J.PLAN_AHEAD), jSoon = jrny.filter((f) => Math.round((parse(f.date) - d) / 864e5) <= J.NEEDS_YOU);
+  const look = jrny.filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; })
+    .concat(H.lookAhead(ctx)).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, 6);
   const due = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
-  const f = briefFacts(me, clashes, due, sugs, look);
-  const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V;
+  const f = briefFacts(me, clashes, due, sugs, look, jSoon.length);
+  const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V && saved.slot === briefSlot();
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   const evs = eventsOn(d), dinner = mealName(mealOn(d)), dueToday = due.length;
   const pick = !me ? '<div class="hme"><span class="note">Which one are you? The briefing is written for you.</span><div class="chips">' + S.members.filter((m) => !H.isKid(m)).concat(S.members.every(H.isKid) ? S.members : []).map((m) => '<button class="chip" data-hme="' + esc(m.id) + '">' + face(m) + esc(m.name) + '</button>').join('') + '</div></div>' : '';
-  const needs = clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
+  const needs = jSoon.map(journeyCard).join('') + clashes.map(clashCard).join('') + (due.length || sugs.length ? '<section class="sec panel"><ul class="items">' + due.slice(0, 5).map((t) => todoItem(t)).join('') + sugs.map(sugRow).join('') + '</ul>' + (due.length > 5 ? '<a class="linkish" href="#todos">' + (due.length - 5) + ' more due</a>' : '') + '</section>' : '');
   return '<div class="home">' +
     '<div class="hhero"><div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
     '<section class="panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos and the modules you use') + '</p>' + pick + '</section></div>' +
@@ -1288,7 +1465,7 @@ function homeHTML() {
     wxHTML() +
     '<section class="sec panel htoday"><div class="sechead"><h2>Today</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
       (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary today.</p>') +
-      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || 'Not planned') + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
+      '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || (awayTrip(td) ? 'Away' : 'Not planned')) + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due today</span><b>' + (dueToday ? dueToday + (dueToday === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
     '</div><div>' +
     '<div class="sechead"><h2>Needs you</h2>' + (f.needs ? '<span class="meta">' + f.needs + '</span>' : '') + '</div>' + (needs || '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
     '<div class="sechead"><h2>Next 7 days</h2><a class="linkish" href="#week">Week</a></div>' + weekHTML(ctx, clashes) +
@@ -1461,12 +1638,16 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
+  if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
+  if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
+  if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
   if (t.dataset.newproj) { openDlg('events', { id: uid(), type: 'project', title: '', target: '', who: [], notes: '', done: false, created: Date.now() }, true, { after: (p) => { location.hash = '#project-' + p.id; } }); return; }
   if (t.dataset.projdone) { const p = projById(t.dataset.projdone); if (p) { put('events', { ...p, done: !p.done, doneAt: !p.done ? Date.now() : 0 }); toast(p.done ? p.title + ' is open again' : p.title + ' is finished. Well done!', () => put('events', p)); } return; }
   if (t.dataset.famadd) { document.activeElement?.blur(); const used = new Set(S.members.map((m) => m.color)); S.members = [...S.members, { id: nextPersonId(), name: 'New person', color: COLOURS.find((c) => !used.has(c)) || COLOURS[S.members.length % COLOURS.length], role: '' }]; render(); const ins = $('view').querySelectorAll('#famForm input[name^=n]'); ins[ins.length - 1]?.select(); toast('Type their name, then press Save family.'); return; }
   if (t.dataset.famdel) { const gone = S.members.find((m) => m.id === t.dataset.famdel), before = S.members; if (!gone) return; document.activeElement?.blur(); saveMembers(S.members.filter((m) => m.id !== gone.id)); toast(gone.name + ' removed. Their diary entries and to-dos are kept for everyone.', () => saveMembers(before)); return; }
   if (t.dataset.hme) { setMe(t.dataset.hme); return; }
+  if (t.dataset.jhow) { planJourney(t.dataset.jhow, t.dataset.how, t.dataset.by || ''); return; }
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
   if (t.dataset.totown) { e.preventDefault(); location.hash = '#family'; setTimeout(() => { $('hometown')?.scrollIntoView({ block: 'start' }); $('view').querySelector('.townForm input')?.focus({ preventScroll: true }); }, 50); return; }

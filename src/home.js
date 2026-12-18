@@ -15,7 +15,7 @@ const parse = (s) => { const [y, m, d] = String(s).split('-').map(Number); retur
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const mins = (t) => { if (!t) return null; const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
-const list = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+export const list = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
 
 /* ---------- who's a child ---------- */
 // Roles are free text the family types. Anything that reads like a child counts as one; everyone else
@@ -109,7 +109,8 @@ export function wearTips(wx, ctx) {
   if (!later.length) return [];
   const schoolDay = d.getDay() > 0 && d.getDay() < 6 && !ctx.breakOn(d) && ctx.hasTerms;
   const evs = ctx.eventsOn(d);
-  const rows = ctx.members.map((m) => {
+  const away = ctx.awayOn ? ctx.awayOn(day) : new Set(); // nobody needs a coat tip for home while they're in Poland
+  const rows = ctx.members.filter((m) => !away.has(m.id)).map((m) => {
     const mine = evs.filter((e) => ctx.whoArr(e).includes(m.id) && !e.type);
     return { m, text: tipFor(m, later, mine, isKid(m), schoolDay) };
   }).filter((r) => r.text);
