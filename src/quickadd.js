@@ -6,8 +6,8 @@
 import { htmlToText } from './tripscan.js';
 import * as V from './vault.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Meal', school_holiday: 'No school', vault: 'Vault' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'groceries', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'vault' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Meal', school_holiday: 'No school', vault: 'Key date' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'groceries', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'house' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -226,7 +226,7 @@ export function setupQuickAdd(app) {
       if (!r.ok) throw new Error(j.error || 'Couldn’t read that just now (' + r.status + ').');
       if (j.enabled === false) throw new Error('Claude reading isn’t switched on for this app yet. It needs ANTHROPIC_API_KEY in Vercel (SETUP.md explains).');
       // Leave out what belongs to a module the family has switched off (Family > Modules).
-      const all = j.items || [], keep = all.filter((it) => !app.kindOn || app.kindOn(it.kind)), off = all.length - keep.length;
+      const all = j.items || [], keep = all.filter((it) => !app.kindOn || app.kindOn(it.kind === 'vault' && /^(birthday|anniversary)$/.test(it.vault_type || '') ? 'event' : it.kind)), off = all.length - keep.length;
       Q.result = { summary: (j.summary || '') + (off ? (j.summary ? ' ' : '') + (off === 1 ? '1 thing was' : off + ' things were') + ' left out because its module is switched off in Family.' : ''), cards: keep.map((it) => ({ it, state: 'new' })) };
     } catch (e) { Q.err = String(e.message || e); }
     finally { Q.busy = false; draw(); }

@@ -321,7 +321,7 @@ function vToday() {
   return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
     (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
     (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + (modOn('house') ? vaultSoonPanel() : '') + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (modOn('meals') && mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
+    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + vaultSoonPanel() + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (modOn('meals') && mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
     '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><div style="display:flex;gap:6px"><button class="btn small ghost" data-new="todos">+ Add</button><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
     '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
 }
@@ -375,7 +375,7 @@ function vFamily() {
   return '<div class="sechead"><h2>Your family</h2></div><p class="note">Add everyone in the family, change the names and pick a colour for each person, then press Save. A role such as Mum, Dad, Son or Daughter helps the briefing and what-to-wear tips. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
     S.members.map((m, i) => '<div class="panel"><div style="display:flex;align-items:center;gap:10px"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span><h3>Person ' + (i + 1) + '</h3>' + (S.members.length > 1 ? '<button type="button" class="linkish famdel" data-famdel="' + esc(m.id) + '">Remove</button>' : '') + '</div><label for="n' + i + '">Name</label><input id="n' + i + '" name="n' + i + '" value="' + esc(m.name) + '" required><div class="row2"><div><label for="r' + i + '">Role</label><input id="r' + i + '" name="r' + i + '" value="' + esc(m.role || '') + '"></div><div><label for="c' + i + '">Colour</label><input type="color" id="c' + i + '" name="c' + i + '" value="' + esc(m.color) + '"></div></div></div>').join('') +
     '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button><button type="button" class="btn ghost" data-famadd="1">+ Add person</button></div></form>' +
-    modulesSettings() + accountSettings() + homeTownSettings() + calSettings() + deviceSettings();
+    celebrationsSettings() + modulesSettings() + accountSettings() + homeTownSettings() + calSettings() + deviceSettings();
 }
 /* week starts on Monday */
 const mondayOf = (d) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
@@ -581,7 +581,7 @@ function diaryOcc() {
 }
 function suggestions() {
   const r = sugRec();
-  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: modOn('trips') ? trips() : [], ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: modOn('house') ? V.vaultSuggestions({ today: new Date(), vault: vaultItems(), names: memNames }) : [] });
+  return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: modOn('trips') ? trips() : [], ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: vaultVisible(), names: memNames }) });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
 function sugRow(s) {
@@ -600,7 +600,7 @@ function sugRow(s) {
 function sugPanel(list, { limit, more } = {}) {
   if (!list.length || S.mode === 'loading') return '';
   const shown = S.sugAll ? list : list.slice(0, limit || 6), rest = list.length - shown.length;
-  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary, email and Vault</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
+  return '<section class="sec panel diarysug"><div class="sechead"><h2>Suggested</h2><span class="meta">From your diary, email and dates</span></div><ul class="items">' + shown.map(sugRow).join('') + '</ul>' +
     (rest > 0 ? '<button class="linkish" data-sugall="1">Show ' + rest + ' more</button>' : S.sugAll && list.length > (limit || 6) ? '<button class="linkish" data-sugall="1">Show fewer</button>' : '') + '</section>';
 }
 function markSuggestions(keys, on) {
@@ -944,22 +944,29 @@ function setModule(id, onOff) {
 // The tab row (wide screens), the phone's bottom bar and its More sheet, built from the modules that are on.
 const TAB_ICONS = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
-  today: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  planner: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   todos: '<path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
   trips: '<path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
   meals: '<path d="M6 3v8a2 2 0 0 0 2 2v8M10 3v8a2 2 0 0 1-2 2M8 3v6M17 3c-1.7 0-3 2-3 5s1.3 4 3 4v9"/>',
   school: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c2 2 10 2 12 0v-5"/>',
-  vault: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 15h3"/>',
+  house: '<path d="M4 21V10l8-6 8 6v11z"/><path d="M9 21v-6h6v6"/>',
+  family: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14c2.8 0 5 2.2 5 5"/>',
 };
 let navKey = '';
+const navHref = (n) => '#' + (n.id === 'planner' ? S.planView : n.views[0]);
 function renderNav(on) {
-  const key = [...on].join(','); if (key === navKey) return; navKey = key;
-  $('tabs').innerHTML = M.TABS.filter((t) => M.tabOn(t.view, on)).map((t) => '<a href="#' + t.view + '"' + (t.cls ? ' class="' + t.cls + '"' : '') + '>' + esc(t.label) + '</a>').join('');
-  const { bar, more } = M.phoneTabs(on), lab = (v) => M.TABS.find((t) => t.view === v).label;
+  const key = [...on].join(',') + '|' + S.planView; if (key === navKey) return; navKey = key;
+  const navs = M.NAV.filter((n) => !n.mod || on.has(n.mod)), byId = Object.fromEntries(M.NAV.map((n) => [n.id, n]));
+  $('tabs').innerHTML = navs.map((n) => '<a href="' + navHref(n) + '" data-nav="' + n.id + '">' + esc(n.label) + '</a>').join('');
+  const { bar, more } = M.phoneTabs(on);
   for (const a of [...$('tabbar').querySelectorAll('a')]) a.remove();
-  $('moreBtn').insertAdjacentHTML('beforebegin', bar.map((v) => '<a href="#' + v + '">' + svgI(TAB_ICONS[v] || TAB_ICONS.home, 22).replace('stroke-width="1.7"', 'stroke-width="1.8"') + esc(lab(v)) + '</a>').join(''));
-  $('moreSheet').innerHTML = more.map((v) => '<a href="#' + v + '">' + esc(lab(v)) + '</a>').join('');
-  $('moreSheet').dataset.views = more.join(',');
+  $('moreBtn').insertAdjacentHTML('beforebegin', bar.map((id) => '<a href="' + navHref(byId[id]) + '" data-nav="' + id + '">' + svgI(TAB_ICONS[id] || TAB_ICONS.home, 22).replace('stroke-width="1.7"', 'stroke-width="1.8"') + esc(byId[id].label) + '</a>').join(''));
+  $('moreSheet').innerHTML = more.map((id) => '<a href="' + navHref(byId[id]) + '" data-nav="' + id + '">' + esc(byId[id].label) + '</a>').join('');
+}
+// Planner holds four screens; a strip at the top moves between them, and the Planner tab reopens the last one.
+S.planView = 'today'; try { const pv = localStorage.getItem('fh-planview'); if (M.PLANNER_VIEWS.some(([v]) => v === pv && v !== 'board')) S.planView = pv; } catch (e) {}
+function plannerNav() {
+  return '<nav class="seg ptabs" aria-label="Planner">' + M.PLANNER_VIEWS.map(([v, l]) => '<a class="chip" href="#' + v + '" aria-pressed="' + (S.view === v) + '">' + esc(l) + '</a>').join('') + '</nav>';
 }
 function accountSettings() {
   if (S.mode !== 'db') return '<div class="sechead" style="margin-top:32px"><h2>Sharing</h2></div><p class="note">Changes are saved in this browser only right now. Follow SETUP.md to turn on family logins so everyone shares the same calendar and lists.</p>';
@@ -1042,7 +1049,7 @@ const homeCtx = () => ({
   members: S.members, mem, whoArr, eventsOn, breakOn: (d) => (modOn('school') ? breakOn(d) : undefined), breaks: () => (modOn('school') ? breaks() : []), hasTerms: modOn('school') && breaks().length > 0,
   trips: () => (modOn('trips') ? trips() : []), tripEnd, tripOn: (k) => (modOn('trips') ? tripOn(k) : undefined), mealOn, mealName,
   usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
-  vaultAhead: () => (modOn('house') ? vaultItems().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })) : []), vName, vDetail, isCelebration: V.isCelebration,
+  vaultAhead: () => vaultVisible().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
 });
 const WXI = {
@@ -1160,7 +1167,7 @@ function homeHTML() {
   return '<div class="home">' +
     '<div class="hhead"><div><p class="day">' + esc(DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()]) + '</p><h1 class="hhello">' + hello + (me ? ', ' + esc(me.name) : '') + '</h1></div><button class="btn qahome" data-qa="1">+ Add anything</button></div>' +
     '<div class="grid2"><div>' +
-    '<section class="sec panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos, trips and Vault') + '</p>' + pick + '</section>' +
+    '<section class="sec panel hbrief"><span class="wlab">Your briefing</span><p class="hbtext">' + esc(ai ? saved.text : H.plainBrief(f)) + '</p><p class="note">' + (ai ? 'Written for you at ' + esc(new Date(saved.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) : 'From your diary, to-dos and the modules you use') + '</p>' + pick + '</section>' +
     wxHTML() +
     '<section class="sec panel htoday"><div class="sechead"><h2>Today</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
       (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary today.</p>') +
@@ -1177,7 +1184,7 @@ function homeTownSettings() {
   return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : 'Used for the weather and what to wear on Home. ') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
 }
 
-const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, vault: vVault, family: vFamily, board: vBoard };
+const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, house: vHouse, family: vFamily, board: vBoard };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
@@ -1191,19 +1198,20 @@ function render() {
   if (!M.tabOn(S.view, on)) { S.view = 'home'; history.replaceState(null, '', location.pathname + location.search + '#home'); }
   renderNav(on);
   renderChips();
-  for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
-  $('moreBtn').setAttribute('aria-current', ($('moreSheet').dataset.views || '').split(',').includes(S.view) ? 'page' : 'false');
-  for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.getAttribute('href') === '#' + S.view ? 'page' : 'false');
+  const navId = M.navOf(S.view)?.id;
+  for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.nav === navId ? 'page' : 'false');
+  $('moreBtn').setAttribute('aria-current', $('moreSheet').querySelector('[data-nav="' + navId + '"]') ? 'page' : 'false');
+  for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.nav === navId ? 'page' : 'false');
   const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
-  $('view').innerHTML = VIEWS[S.view]();
+  $('view').innerHTML = (['today', 'week', 'todos'].includes(S.view) ? plannerNav() : '') + VIEWS[S.view]();
 }
 
 /* ---------- dialog ---------- */
 const dlg = $('dlg'), df = $('dform'); let cur = null;
 function openDlg(c, obj, isNew, opts = {}) {
-  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? 'Vault date' : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
+  cur = { c, obj, isNew, after: opts.after }; const o = obj; let h = '<h2>' + (isNew ? 'New ' : 'Edit ') + (o.type === 'vault' ? (V.isCelebration(o) ? 'birthday or anniversary' : 'House date') : o.type === 'recipe' ? 'recipe' : o.type === 'meal' ? SLOT_LABEL[slotOf(o)].toLowerCase() : isGroc(o) && c === 'todos' ? 'grocery item' : o.type === 'trip' ? 'trip' : c === 'events' ? 'event' : c === 'todos' ? 'to-do' : 'reminder') + '</h2>';
   const picks = '<label>Who</label><div class="picks">' + S.members.map((m) => '<label><input type="checkbox" name="who" value="' + esc(m.id) + '"' + (whoArr(o).includes(m.id) ? ' checked' : '') + '><span class="dot" style="background:' + esc(m.color) + '"></span>' + esc(m.name) + '</label>').join('') + '</div><p class="note">Leave everyone unticked for a whole-family item.</p>';
   if (o.type === 'vault') h += vaultForm(o, picks);
   else if (o.type === 'trip') h += '<label for="f_t">Where to</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="Lisbon" required><div class="row2"><div><label for="f_d">From</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required></div><div><label for="f_u">To</label><input type="date" id="f_u" name="until" value="' + esc(o.until) + '" required></div></div>' + picks.replace('Leave everyone unticked for a whole-family item.', 'Leave everyone unticked if the whole family is going.') + '<label for="f_b">Bookings</label><textarea id="f_b" name="bookings" rows="5" placeholder="Flights, hotel, car hire, reference numbers…">' + esc(o.bookings) + '</textarea><label for="f_n">Notes</label><input id="f_n" name="notes" value="' + esc(o.notes) + '">';
@@ -1239,6 +1247,8 @@ df.addEventListener('click', (e) => { if (e.target.id === 'dCancel') { dlg.close
 S.vaultBy = 'cat'; try { S.vaultBy = localStorage.getItem('fh-vaultby') || 'cat'; } catch (e) {}
 const memNames = (ids) => (ids || []).map(mem).filter(Boolean).map((m) => m.name).join(' and ');
 const vaultItems = () => S.events.filter((e) => e.type === 'vault' && e.date);
+// Birthdays and anniversaries belong to Family and always count. Everything else is the House module's.
+const vaultVisible = () => vaultItems().filter((v) => V.isCelebration(v) || modOn('house'));
 const vName = (v) => V.vaultName(v, memNames);
 const fmtDL = (s, year) => { const d = parse(s); return d.getDate() + ' ' + MON[d.getMonth()] + (year ? ' ' + d.getFullYear() : ''); };
 const todayStart = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
@@ -1274,38 +1284,45 @@ const vSort = (a, b) => (a.st.next || '9').localeCompare(b.st.next || '9');
 // What needs doing or is coming up soon: expired first, then by date.
 function vaultSoon(limitDays) {
   const today = todayStart();
-  return vaultItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) }))
+  return vaultVisible().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) }))
     .filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= limitDays).sort(vSort);
 }
 function vaultSoonPanel() {
   const l = vaultSoon(21); if (!l.length) return '';
-  return '<section class="sec panel vault"><div class="sechead"><h2>Coming up</h2><a class="btn small ghost" href="#vault" style="text-decoration:none;display:inline-flex;align-items:center">Vault</a></div><ul class="items">' + l.slice(0, 4).map(({ v, st }) => vRow(v, st, true)).join('') + '</ul>' + (l.length > 4 ? '<a class="linkish" href="#vault">' + (l.length - 4) + ' more in the Vault</a>' : '') + '</section>';
+  return '<section class="sec panel vault"><div class="sechead"><h2>Coming up</h2><a class="btn small ghost" href="' + (modOn('house') ? '#house' : '#family') + '" style="text-decoration:none;display:inline-flex;align-items:center">' + (modOn('house') ? 'House' : 'Birthdays') + '</a></div><ul class="items">' + l.slice(0, 4).map(({ v, st }) => vRow(v, st, true)).join('') + '</ul>' + (l.length > 4 ? '<a class="linkish" href="#house">' + (l.length - 4) + ' more in the Vault</a>' : '') + '</section>';
 }
 const VQUICK = ['birthday', 'anniversary', 'passport', 'licence', 'mot', 'carins', 'homeins', 'boiler', 'tvlicence', 'dentist', 'optician', 'contract'];
-function vVault() {
-  const today = todayStart(), all = vaultItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) })).sort(vSort);
+function vHouse() {
+  const today = todayStart(), houseItems = () => vaultItems().filter((v) => !V.isCelebration(v)), all = houseItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) })).sort(vSort);
   const by = S.vaultBy === 'person' ? 'person' : 'cat';
   const seg = '<div class="seg" role="group" aria-label="Group by"><button class="chip" data-vby="cat" aria-pressed="' + (by === 'cat') + '">By category</button><button class="chip" data-vby="person" aria-pressed="' + (by === 'person') + '">By person</button></div>';
-  const head = '<div class="sechead"><h2>Vault</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + (all.length ? seg : '') + '<button class="btn" data-vnew="">+ Add</button></div></div>' +
-    '<p class="note">Birthdays, renewals and check-ups the family can’t miss. When it’s time to act, a to-do is suggested on Today. Only names and dates are kept here, never passport, licence or policy numbers.</p>';
-  const used = new Set(vaultItems().map((v) => v.cat));
-  const ideas = VQUICK.filter((id) => !used.has(id) || id === 'birthday');
+  const head = '<div class="sechead"><h2>House</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' + (all.length ? seg : '') + '<button class="btn" data-vnew="">+ Add</button></div></div>' +
+    '<p class="note">Renewals, documents, the car, the home and check-ups the family can’t miss. When it’s time to act, a to-do is suggested. Only names and dates are kept here, never passport, licence or policy numbers. Birthdays and anniversaries are on the Family tab.</p>';
+  const used = new Set(houseItems().map((v) => v.cat));
+  const ideas = VQUICK.filter((id) => !V.isCelebration(V.VCAT[id]) && !used.has(id));
   const quick = (lead) => '<div class="vquick">' + (lead ? '<span class="meta">' + lead + '</span>' : '') + ideas.map((id) => '<button class="chip" data-vnew="' + id + '">+ ' + esc(V.VCAT[id].label) + '</button>').join('') + '</div>';
-  if (!all.length) return head + '<div class="panel"><p class="empty">' + (vaultItems().length ? 'Nothing here for ' + esc(mem(S.who)?.name || 'this person') + ' yet.' : 'Nothing in the Vault yet. Start with the dates that would hurt to miss.') + '</p>' + quick('') + '</div>';
+  if (!all.length) return head + '<div class="panel"><p class="empty">' + (houseItems().length ? 'Nothing here for ' + esc(mem(S.who)?.name || 'this person') + ' yet.' : 'Nothing here yet. Start with the dates that would hurt to miss: insurance, the MOT, passports.') + '</p>' + quick('') + '</div>';
   const soon = all.filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= 30);
   let h = head + (soon.length ? '<section class="panel sec vault vsoon"><div class="sechead"><h3>Needs attention or coming up</h3><span class="meta">' + soon.length + '</span></div><ul class="items">' + soon.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>' : '');
   let groups;
   if (by === 'person') {
     groups = S.members.map((m) => [m.name, all.filter(({ v }) => whoArr(v).includes(m.id)), m.color]).concat([['Whole family', all.filter(({ v }) => !whoArr(v).length), 'var(--fam)']]);
-  } else groups = V.VGROUPS.map((g) => [g, all.filter(({ v }) => V.catOf(v).group === g)]);
+  } else groups = V.VGROUPS.filter((g) => g !== 'Celebrations').map((g) => [g, all.filter(({ v }) => V.catOf(v).group === g)]);
   h += '<div class="lists vgroups">' + groups.filter(([, l]) => l.length).map(([g, l, col]) => '<section class="panel vault"><div class="sechead"><h3>' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span> ' : '') + esc(g) + ' <span class="meta">' + l.length + '</span></h3></div><ul class="items">' + l.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>').join('') + '</div>';
   return h + (ideas.length ? quick('Add') : '');
+}
+// Family > Birthdays and anniversaries (they used to live in the Vault).
+function celebrationsSettings() {
+  const today = todayStart(), l = vaultItems().filter((v) => V.isCelebration(v)).map((v) => ({ v, st: V.vaultStatus(v, today) })).sort(vSort);
+  return '<div class="sechead" style="margin-top:32px" id="birthdays"><h2>Birthdays and anniversaries</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-vnew="birthday">+ Birthday</button><button class="btn small ghost" data-vnew="anniversary">+ Anniversary</button></div></div>' +
+    '<p class="note">They show in the diary on the day, and a card-and-present to-do is suggested beforehand. Add grandparents, cousins and friends too.</p>' +
+    (l.length ? '<ul class="items panel vault">' + l.map(({ v, st }) => vRow(v, st)).join('') + '</ul>' : '<div class="panel"><p class="empty">None yet.</p></div>');
 }
 function vDateLabel(c) { return c.id === 'birthday' ? 'Date of birth' : V.isCelebration(c) ? 'Date' : c.expires ? 'Expiry date' : c.renews ? 'Renewal date' : c.deadline ? 'Deadline' : c.every ? 'Next due' : 'Date'; }
 function vaultForm(o, picks) {
   const c = V.catOf(o), every = V.everyOf(o), lead = o.lead === '' || o.lead == null ? c.lead : +o.lead;
   const opt = (pairs, sel) => pairs.map(([n, l]) => '<option value="' + n + '"' + (n === sel ? ' selected' : '') + '>' + l + '</option>').join('') + (pairs.some(([n]) => n === sel) ? '' : '<option value="' + sel + '" selected>' + sel + '</option>');
-  return '<label for="f_vc">What kind</label><select id="f_vc" name="cat">' + V.VGROUPS.map((g) => '<optgroup label="' + g + '">' + V.VCATS.filter((x) => x.group === g).map((x) => '<option value="' + x.id + '"' + (x.id === c.id ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') + '</optgroup>').join('') + '</select>' +
+  return '<label for="f_vc">What kind</label><select id="f_vc" name="cat">' + V.VGROUPS.filter((g) => g === 'Celebrations' || modOn('house')).map((g) => '<optgroup label="' + g + '">' + V.VCATS.filter((x) => x.group === g).map((x) => '<option value="' + x.id + '"' + (x.id === c.id ? ' selected' : '') + '>' + esc(x.label) + '</option>').join('') + '</optgroup>').join('') + '</select>' +
     '<label for="f_t" id="f_tl">' + esc(c.name || 'Name (optional)') + '</label><input id="f_t" name="title" value="' + esc(o.title) + '" placeholder="' + esc(c.ph || '') + '">' +
     '<label for="f_d" id="f_dl">' + vDateLabel(c) + '</label><input type="date" id="f_d" name="date" value="' + esc(o.date) + '" required>' +
     '<label class="switch" id="f_nyw"' + (V.isCelebration(c) ? '' : ' hidden') + '><input type="checkbox" name="noYear"' + (o.noYear ? ' checked' : '') + '> Don’t know the year (any year will do)</label>' +
@@ -1441,10 +1458,11 @@ document.addEventListener('submit', (e) => {
   if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ ...m, id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }
 });
 function route() {
-  let h = location.hash.slice(1); if (h === 'reminders') h = 'todos';
+  let h = location.hash.slice(1); if (h === 'reminders') h = 'todos'; if (M.ALIAS[h]) { h = M.ALIAS[h]; history.replaceState(null, '', location.pathname + location.search + '#' + h); }
   if (h === 'groceries' || h === 'recipes') { S.mealTab = h; h = 'meals'; } else if (h === 'meals') S.mealTab = 'plan';
   if (h === 'add' || h === 'add-shared') { QA.open(h === 'add-shared'); history.replaceState(null, '', location.pathname + location.search + '#' + (S.view || 'home')); h = S.view; }
   S.view = VIEWS[h] ? h : 'home';
+  if (['today', 'week', 'todos'].includes(S.view) && S.planView !== S.view) { S.planView = S.view; try { localStorage.setItem('fh-planview', S.view); } catch (e) {} }
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // a focused box on the old tab mustn't hold up the new one
   if (S.view !== 'board' && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   render(); applyWake(); boardActive(); window.scrollTo(0, 0);

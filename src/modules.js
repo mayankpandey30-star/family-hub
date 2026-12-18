@@ -12,30 +12,26 @@ export const MODULES = [
   { id: 'meals', name: 'Meals', blurb: 'Recipes, meal plans and the shopping list.', tabs: ['meals'], kinds: ['recipe', 'meal', 'grocery'] },
   { id: 'trips', name: 'Trips', blurb: 'Trips found in booking emails, trip plans, to-dos and packing.', tabs: ['trips'], kinds: ['trip', 'booking'] },
   { id: 'school', name: 'School', blurb: 'Term dates, holidays and things that repeat on school days.', tabs: ['school'], kinds: ['school_holiday'] },
-  { id: 'house', name: 'House', blurb: 'Renewals, documents, car and home dates, and birthdays (the Vault).', tabs: ['vault'], kinds: ['vault'] },
+  { id: 'house', name: 'House', blurb: 'Renewals, documents, car and home dates, and check-ups (what was the Vault).', tabs: ['house'], kinds: ['vault'] },
   { id: 'health', name: 'Health', soon: true, blurb: 'Appointments, medicines, allergies and diets. Works with Meals.' },
   { id: 'money', name: 'Money', soon: true, blurb: 'Statements and receipt photos, spending, bills, budgets and subscriptions.' },
 ];
 
-// Every tab, in the order the desktop tab row shows them. `mod` is the module that owns it; Home and
-// Family belong to the shared layers and are always there.
-export const TABS = [
-  { view: 'home', label: 'Home' },
-  { view: 'today', label: 'Diary', mod: 'planner' },
-  { view: 'week', label: 'Week', mod: 'planner' },
-  { view: 'school', label: 'School', mod: 'school' },
-  { view: 'meals', label: 'Meals', mod: 'meals' },
-  { view: 'trips', label: 'Trips', mod: 'trips' },
-  { view: 'todos', label: 'To-dos', mod: 'planner' },
-  { view: 'vault', label: 'Vault', mod: 'house' },
-  { view: 'family', label: 'Family' },
-  { view: 'board', label: 'Board view', mod: 'planner', cls: 'boardlink' },
+// The top-level tabs: one per module, plus Home and Family from the shared layers. `views` are the
+// screens inside it (Planner holds Diary, Week, To-dos and the wall board).
+export const NAV = [
+  { id: 'home', label: 'Home', views: ['home'] },
+  { id: 'planner', label: 'Planner', mod: 'planner', views: ['today', 'week', 'todos', 'board'] },
+  { id: 'meals', label: 'Meals', mod: 'meals', views: ['meals'] },
+  { id: 'trips', label: 'Trips', mod: 'trips', views: ['trips'] },
+  { id: 'school', label: 'School', mod: 'school', views: ['school'] },
+  { id: 'house', label: 'House', mod: 'house', views: ['house'] },
+  { id: 'family', label: 'Family', views: ['family'] },
 ];
-// The phone's bottom bar holds four tabs and More. Home, Diary and To-dos always; the fourth is the
-// first of these that is switched on, and everything else goes under More.
-export const PHONE_FIXED = ['home', 'today', 'todos'];
-export const PHONE_FOURTH = ['trips', 'meals', 'school', 'vault'];
-
+export const PLANNER_VIEWS = [['today', 'Diary'], ['week', 'Week'], ['todos', 'To-dos'], ['board', 'Board view']];
+// Old addresses that still work: #vault is the House tab now.
+export const ALIAS = { vault: 'house' };
+export const navOf = (view) => NAV.find((n) => n.views.includes(view)) || null;
 const byId = Object.fromEntries(MODULES.map((m) => [m.id, m]));
 export const moduleById = (id) => byId[id] || null;
 
@@ -45,11 +41,12 @@ export function enabledSet(saved) {
   const s = saved && typeof saved === 'object' ? saved : {};
   return new Set(MODULES.filter((m) => !m.soon && (m.always || s[m.id] !== false)).map((m) => m.id));
 }
-export const tabOn = (view, on) => { const t = TABS.find((x) => x.view === view); return !!t && (!t.mod || on.has(t.mod)); };
+export const tabOn = (view, on) => { const n = navOf(view); return !!n && (!n.mod || on.has(n.mod)); };
+// A birthday or anniversary belongs to Family, so Add anything can always add one.
 export const kindOn = (kind, on) => { const m = MODULES.find((x) => (x.kinds || []).includes(kind)); return !m || on.has(m.id); };
+// The phone's bottom bar: Home, Planner and the first two other modules that are on, then More.
 export function phoneTabs(on) {
-  const fourth = PHONE_FOURTH.find((v) => tabOn(v, on));
-  const bar = [...PHONE_FIXED, ...(fourth ? [fourth] : [])];
-  const more = TABS.filter((t) => !bar.includes(t.view) && tabOn(t.view, on)).map((t) => t.view);
-  return { bar, more };
+  const navs = NAV.filter((n) => !n.mod || on.has(n.mod));
+  const bar = navs.filter((n) => n.id === 'home' || n.id === 'planner').concat(navs.filter((n) => n.mod && n.id !== 'planner').slice(0, 2));
+  return { bar: bar.map((n) => n.id), more: navs.filter((n) => !bar.includes(n)).map((n) => n.id) };
 }
