@@ -189,10 +189,24 @@ bookings for a trip you already have, recipes, dinners and school holidays. Each
 shows as a card with **Add**, **Edit** and **Skip**; nothing is saved until someone taps.
 
 It needs the Claude key from step 5, plus a counter that caps how many times each family can use
-Claude in a month (the trip email reader counts too):
+Claude in a month (the email reader's full reads count too):
 
 1. In **Supabase**: **SQL Editor → New query**, paste everything in `supabase/ai_usage.sql`, press **Run**.
 2. Optional: in **Vercel**, add `AI_MONTHLY_LIMIT` to change the cap from 300 reads per family a month.
+
+### The email reader
+
+Every few hours the app reads new email in each connected Google account (Gmail stays read only).
+Newsletters, muted senders and emails already read are skipped on the phone. The cheapest Claude model
+sorts the rest by sender, subject and preview, and only the emails that matter are read in full.
+Bookings become trips by themselves; school dates, appointments, jobs and renewals show under
+**Suggested** and on Home to add with one tap. Email text is never stored.
+
+The sorting step has its own monthly allowance (default 1,000 sorts per family). Run
+`supabase/ai_usage.sql` again after updating to add it; until then each sort counts as a read.
+Optional: in **Vercel**, `AI_SORT_LIMIT` changes it. To stop the reader reading an account, untick
+**Read its email for the assistant** under **Family → Google accounts**; senders can be muted from any
+email suggestion.
 
 Sharing in: on Android, once Family Hub is installed on the home screen, it appears in the **Share**
 menu of other apps (photos, messages, email). Share a screenshot or text to it and the box opens with

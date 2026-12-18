@@ -213,29 +213,44 @@ export async function listEventsWide(cal, from, to) {
   return out;
 }
 
-// Booking-looking emails from every account: [{id, account, subject, from, at, html, text, url}].
-// `known` holds message ids already read before (see tripscan.js), which are not fetched again.
-export async function bookingMail(query, known, max = 40) {
-  const lists = await eachAccount(async (a) => {
+/* ---------- The email reader (read only, see mailreader.js) ---------- */
+// New emails from every account, headers only: [{id, acc, shared, subject, from, at, snippet, labels, unsub, url}].
+// Only the sender, subject, Gmail's own short preview and labels are fetched here, which is enough to skip
+// newsletters for free and to sort the rest. `known` holds ids already read; `skip` holds account ids the
+// family asked never to read.
+export async function newMail(query, known, { max = 100, skip = [] } = {}) {
+  const use = accounts.filter((a) => !skip.includes(a.id));
+  if (!use.length) return [];
+  const res = await Promise.allSettled(use.map(async (a) => {
     const list = await api(a, 'https://gmail.googleapis.com/gmail/v1/users/me/messages?' + new URLSearchParams({ q: query, maxResults: String(max) }));
-    const ids = (list.messages || []).map((m) => m.id);
     const out = [];
-    for (const id of ids) {
+    for (const { id } of list.messages || []) {
       const key = a.id + ':' + id;
-      if (known && known(key)) { out.push({ id: key, cached: true }); continue; }
+      if (known && known(key)) continue;
+      const p = new URLSearchParams({ format: 'metadata' });
+      for (const h of ['Subject', 'From', 'Date', 'List-Unsubscribe', 'Precedence']) p.append('metadataHeaders', h);
       try {
-        const m = await api(a, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(id) + '?format=full');
-        const body = { html: '', text: '' }; collectParts(m.payload, body);
+        const m = await api(a, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(id) + '?' + p);
         out.push({
-          id: key, subject: hdr(m, 'Subject'), from: hdr(m, 'From'), at: Number(m.internalDate) || 0,
-          html: body.html.slice(0, 400000), text: body.text.slice(0, 60000),
+          id: key, acc: a.id, shared: !!a.shared, subject: hdr(m, 'Subject'), from: hdr(m, 'From'), at: Number(m.internalDate) || Date.parse(hdr(m, 'Date')) || 0,
+          snippet: decode(m.snippet || ''), labels: m.labelIds || [], unsub: !!hdr(m, 'List-Unsubscribe') || /bulk|list/i.test(hdr(m, 'Precedence')),
           url: 'https://mail.google.com/mail/' + (a.email ? '?authuser=' + encodeURIComponent(a.email) : 'u/0/') + '#all/' + encodeURIComponent(m.threadId || id),
         });
       } catch (e) { if (isExpired(e)) throw e; }
     }
     return out;
-  });
-  return lists.flat();
+  }));
+  const ok = res.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  if (!ok.length && res.length) throw res[0].reason;
+  return ok.flat();
+}
+// The whole of one email (key from newMail), for the few that turn out to matter: {html, text}.
+export async function mailBody(key) {
+  const i = String(key).indexOf(':');
+  const acc = accounts.find((a) => a.id === key.slice(0, i)); if (!acc) return null;
+  const m = await api(acc, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(key.slice(i + 1)) + '?format=full');
+  const body = { html: '', text: '' }; collectParts(m.payload, body);
+  return { html: body.html.slice(0, 400000), text: body.text.slice(0, 60000) };
 }
 function b64(s) {
   try {

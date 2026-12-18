@@ -351,7 +351,7 @@ export function applySuggestion(s, makeId) {
   return { ...t, date: s.date, until: s.until, bookings: [had, ...lines].filter(Boolean).join('\n'), srcKeys: [...new Set([...(t.srcKeys || []), ...s.add.map((b) => b.key)])] };
 }
 
-/* ---------- bookings Claude read from emails without booking data (api/trips/read.js) ---------- */
+/* ---------- bookings Claude read from emails without booking data (the email reader, api/mail/route.js) ---------- */
 export function bookingsFromAI(list) {
   const out = [], gone = [];
   for (const r of list || []) {
