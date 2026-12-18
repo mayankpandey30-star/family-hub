@@ -168,7 +168,8 @@ export function lookAhead(ctx) {
     out.push({ key: 'home:v:' + v.id + ':' + st.next, when: ctx.fmtShort(st.next), sort: st.next, title: ctx.vName(v) + (ctx.isCelebration(v) ? '' : t ? ' while you’re away' : ''), sub: ctx.vDetail(v, st) + (t && !ctx.isCelebration(v) ? '. That’s during the ' + t.title + ' trip.' : ''), href: ctx.isCelebration(v) ? '#family' : '#house' });
   }
   // Passports that run out soon after a trip: many countries want 3 to 6 months left.
-  for (const t of ctx.trips().filter((x) => ctx.tripEnd(x) >= td)) {
+  // Only for trips abroad: a UK break doesn't need a passport (tripAbroad is null when it can't tell).
+  for (const t of ctx.trips().filter((x) => ctx.tripEnd(x) >= td && (!ctx.tripAbroad || ctx.tripAbroad(x) === true))) {
     const who = ctx.whoArr(t);
     for (const { v, st } of ctx.vaultAhead(true)) {
       if (v.cat !== 'passport' || !st.next) continue;

@@ -314,17 +314,22 @@ function todoItem(t, inTrip) {
 }
 
 
+// The Diary is the calendar: today and the days after it. Suggestions, to-dos, dates coming up, the next
+// trip and dinner live on Home and in their own modules, so they aren't repeated here (REV-68).
 function vToday() {
   const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
   const evs = eventsOn(d);
-  let soon = ''; for (let i = 1; i <= 3; i++) { const dd = addDays(d, i); const l = eventsOn(dd); if (l.length) soon += '<h3 class="daylabel">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()]) + '</h3><ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>'; }
-  const todos = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && forWho(t)).sort(todoSort).slice(0, 10);
-  return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family schedule' : esc(mem(S.who)?.name || '') + '’s day') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
-    (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
-    (soon ? '<div>' + soon + '</div>' : '') + '</section>' +
-    '<aside>' + sugPanel(sugFor(null), { limit: 4, more: true }) + vaultSoonPanel() + (nextTrip() && Math.round((parse(nextTrip().date) - d) / 864e5) <= 60 ? '<section class="sec panel dinner"><span class="meta">Next trip</span><a href="#trips">' + esc(nextTrip().title) + ' · ' + esc(tripWhen(nextTrip())) + '</a></section>' : '') + (modOn('meals') && mealName(mealOn(d)) ? '<section class="sec panel dinner"><span class="meta">Dinner tonight</span><a href="#meals">' + esc(mealName(mealOn(d))) + '</a></section>' : '') +
-    '<section class="sec panel"><div class="sechead"><h2>To-dos</h2><div style="display:flex;gap:6px"><button class="btn small ghost" data-new="todos">+ Add</button><a class="btn small ghost" href="#todos" style="text-decoration:none;display:inline-flex;align-items:center">All lists</a></div></div>' + (todos.length ? '<ul class="items">' + todos.map(todoItem).join('') + '</ul>' : '<p class="empty">All caught up.</p>') + '</section>' +
-    '<section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
+  let soon = '', lastTag = breakTag(d);
+  for (let i = 1; i <= 6; i++) {
+    const dd = addDays(d, i), l = eventsOn(dd), bt = breakTag(dd);
+    // A holiday is named on its first day, not under every day of it.
+    const tag = bt && bt !== lastTag ? ' <span class="htag">' + esc(bt) + '</span>' : ''; lastTag = bt;
+    if (l.length || tag) soon += '<h3 class="daylabel">' + (i === 1 ? 'Tomorrow' : DOW[dd.getDay()] + ' ' + dd.getDate()) + tag + '</h3>' + (l.length ? '<ul class="sched">' + l.map((e) => evRow(e, dd, now)).join('') + '</ul>' : '');
+  }
+  return '<div class="grid2"><section class="sec"><div class="sechead"><h2>' + (S.who === 'all' ? 'Family diary' : esc(mem(S.who)?.name || '') + '’s diary') + '</h2><button class="btn" data-new="events" data-date="' + td + '">+ Event</button></div>' + calNote() + (breakTag(d) ? '<p class="note"><span class="htag">' + esc(breakTag(d)) + '</span> No school today.</p>' : '') +
+    '<h3 class="daylabel">Today</h3>' + (evs.length ? '<ul class="sched">' + evs.map((e) => evRow(e, d, now)).join('') + '</ul>' : '<div class="panel"><p class="empty">Nothing on the calendar today.</p></div>') +
+    (soon ? '<div>' + soon + '</div>' : '<p class="empty">Nothing else in the diary this week.</p>') + '</section>' +
+    '<aside><section class="sec panel mail"><div class="sechead"><h2>From your email</h2></div><div id="mailBox">' + mailHTML() + '</div></section></aside></div>';
 }
 /* weekly planner: dinner and what's due, under each day's events */
 function planExtras(d, k) {
@@ -369,9 +374,10 @@ function vTodos() {
   const curTrip = cat.startsWith('trip:') ? tripById(cat.slice(5)) : null;
   return '<div class="sechead"><h2>To-dos</h2></div>' + catBar +
     '<form class="add" id="addTodo"><input name="text" placeholder="Add a to-do…" required aria-label="To-do"><select name="list" aria-label="Category">' + lists.map((l) => '<option' + (cat === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + upcomingTrips().concat(curTrip && !upcomingTrips().includes(curTrip) ? [curTrip] : []).map((t) => '<option value="trip:' + esc(t.id) + '"' + (cat === 'trip:' + t.id ? ' selected' : '') + '>' + esc(t.title) + ' trip</option>').join('') + projects().filter((p) => !p.done || cat === 'proj:' + p.id).map((p) => '<option value="proj:' + esc(p.id) + '"' + (cat === 'proj:' + p.id ? ' selected' : '') + '>' + esc(p.title) + '</option>').join('') + '</select><select name="who" aria-label="For">' + optMembers(sel, 'Anyone') + '</select><input type="date" name="due" aria-label="Due date" title="Due"><input type="time" name="time" aria-label="Remind me at (optional)" title="Remind me at (optional)"><button class="btn">Add</button></form>' +
-    (cat ? '' : sugPanel(sugFor(null), { limit: 6 })) +
     (cat.startsWith('proj:') && projById(cat.slice(5)) ? '<p class="note"><a href="#project-' + esc(cat.slice(5)) + '">Open the project</a></p>' : '') + (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
-    '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>';
+    '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>' +
+    // Suggestions come after the family's own list, so the list is what you see first (REV-68).
+    (cat ? '' : sugPanel(sugFor(null), { limit: 3 }));
 }
 /* ---------- projects (Planner): a goal with its own to-dos, target date, notes and progress (see projects.js) ---------- */
 S.projOpen = '';
@@ -548,17 +554,23 @@ function addWeekToGroceries(mon) {
   const changed = S.todos.filter((t) => isGroc(t) && (!before.has(t.id) || before.get(t.id) !== t));
   toast((n ? 'Added ' + n + (n === 1 ? ' item' : ' items') : 'Updated amounts') + ' on Groceries', () => changed.forEach((t) => (before.has(t.id) ? put('todos', before.get(t.id)) : del('todos', t.id, true))));
 }
-const weekWord = (mon) => (mealOff === 0 ? 'this week' : mealOff === 1 ? 'next week' : 'the week of ' + MON[mon.getMonth()] + ' ' + mon.getDate());
+// Meals show 7 days from today, not from Monday, so a Friday isn't mostly days already gone (REV-68).
+const mealStart = () => addDays(todayStart(), mealOff * 7);
+const weekWord = (mon) => (mealOff === 0 ? 'the next 7 days' : 'the 7 days from ' + fmtD(ymd(mon)));
 function vMeals() {
   const tab = S.mealTab, n = openGroc().length;
   const seg = '<div class="seg mtabs" role="group" aria-label="Meals">' + [['meals', 'plan', 'Plan'], ['groceries', 'groceries', 'Groceries' + (n ? ' <span class="cnt">' + n + '</span>' : '')], ['recipes', 'recipes', 'Recipes']].map(([h, v, l]) => '<a class="chip" href="#' + h + '" aria-pressed="' + (tab === v) + '">' + l + '</a>').join('') + '</div>';
   return '<div class="sechead"><h2>Meals</h2>' + seg + '</div>' + (tab === 'groceries' ? vGroceries() : tab === 'recipes' ? vRecipes() : vMealPlan());
 }
 function vMealPlan() {
-  const today = todayStart(), td = ymd(today), mon = addDays(mondayOf(today), mealOff * 7), end = addDays(mon, 6);
+  const today = todayStart(), td = ymd(today), mon = mealStart(), end = addDays(mon, 6);
+  const used = new Set(S.events.filter((e) => e.type === 'meal' && e.slot && e.slot !== 'dinner' && e.date >= ymd(addDays(today, -30))).map((e) => e.slot));
+  const allSlots = S.mealSlots || used.size > 0;
   const cards = [...Array(7)].map((_, i) => {
     const d = addDays(mon, i), k = ymd(d);
-    const shown = k < td ? SLOTS.filter(([s]) => mealName(mealAt(k, s))) : SLOTS; // past days only show what was planned
+    // Past days only show what was planned. Breakfast, lunch and snacks show when they're planned that
+    // day, when the family has planned them in the last month, or after "Plan other meals too" (REV-68).
+    const shown = k < td ? SLOTS.filter(([s]) => mealName(mealAt(k, s))) : SLOTS.filter(([s]) => s === 'dinner' || allSlots || mealName(mealAt(k, s)));
     return '<div class="wd meal' + (k === td ? ' today' : '') + (k < td ? ' past' : '') + '"><h3><span>' + DOW[d.getDay()].slice(0, 3) + ' <b>' + d.getDate() + '</b></span></h3><div class="mslots">' + (shown.length ? '' : '<p class="mnone">Nothing planned</p>') + shown.map(([s, l]) => {
       const m = mealAt(k, s), r = mealRecipe(m), nm = mealName(m);
       return '<div class="mslot' + (nm ? '' : ' mfree') + '"><span class="wlab">' + l + '</span>' + (nm
@@ -567,9 +579,9 @@ function vMealPlan() {
     }).join('') + '</div></div>';
   }).join('');
   const n = openGroc().length, miss = weekMissing(mon).length;
-  return '<div class="sechead mweek"><h3>' + MON[mon.getMonth()] + ' ' + mon.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-mwk="-1">← Prev</button><button class="btn small ghost" data-mwk="0">This week</button><button class="btn small ghost" data-mwk="1">Next →</button></div></div>' +
-    '<div class="week">' + cards + '</div>' +
-    '<a class="panel sec groc" href="#groceries"><div><h3>Groceries</h3><p class="note">' + (n ? n + (n === 1 ? ' thing' : ' things') + ' to buy' : 'Nothing to buy yet') + (miss ? ' · ' + miss + ' for ' + weekWord(mon) + '’s meals not on the list' : autoGroc() ? ' · planned recipes add their ingredients' : '') + '</p></div><span class="btn small ghost">Open list</span></a>';
+  return '<div class="sechead mweek"><h3>' + MON[mon.getMonth()] + ' ' + mon.getDate() + ' to ' + MON[end.getMonth()] + ' ' + end.getDate() + '</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small ghost" data-mwk="-1">← Prev</button><button class="btn small ghost" data-mwk="0">Today</button><button class="btn small ghost" data-mwk="1">Next →</button></div></div>' +
+    '<div class="week">' + cards + '</div>' + (allSlots ? '' : '<p class="note"><button class="linkish" data-mslots="1">Plan breakfast, lunch and snacks too</button></p>') +
+    '<a class="panel sec groc" href="#groceries"><div><h3>Groceries</h3><p class="note">' + (n ? n + (n === 1 ? ' thing' : ' things') + ' to buy' : 'Nothing to buy yet') + (miss ? ' · ' + miss + ' for meals in ' + weekWord(mon) + ' not on the list' : autoGroc() ? ' · planned recipes add their ingredients' : '') + '</p></div><span class="btn small ghost">Open list</span></a>';
 }
 // Which planned meals a grocery item is for, such as "Lasagne Tue 500g, Chilli Fri 400g". Amounts are
 // shown per dish only when the item adds up more than one dish.
@@ -590,10 +602,10 @@ function grocRow(t) {
   return '<li class="it' + (t.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(t.id) + '"' + (t.done ? ' checked' : '') + ' aria-label="Got it"><span class="tx" data-edit="todos" data-id="' + esc(t.id) + '">' + esc(t.text) + (f ? '<span class="sn">For ' + esc(f) + '</span>' : '') + '</span><button class="x" data-del="todos" data-id="' + esc(t.id) + '" aria-label="Remove ' + esc(t.text) + '">×</button></li>';
 }
 function vGroceries() {
-  const mon = addDays(mondayOf(todayStart()), mealOff * 7), miss = weekMissing(mon);
+  const mon = mealStart(), miss = weekMissing(mon);
   const open = openGroc().sort((a, b) => (a.created || 0) - (b.created || 0)), got = S.todos.filter((t) => isGroc(t) && t.done);
   return '<form class="add addgroc" id="addGroc"><input name="text" placeholder="Add something to buy…" required aria-label="Something to buy" autocomplete="off"><button class="btn">Add</button></form>' +
-    (miss.length ? '<div class="panel sec groc"><div><h3>' + miss.length + ' for ' + weekWord(mon) + '’s meals not on the list</h3><p class="note">' + esc(miss.slice(0, 6).map((x) => x.text).join(', ')) + (miss.length > 6 ? ' and ' + (miss.length - 6) + ' more' : '') + '</p></div><button class="btn small" data-groc="' + ymd(mon) + '">Add them</button></div>' : '') +
+    (miss.length ? '<div class="panel sec groc"><div><h3>' + miss.length + ' for meals in ' + weekWord(mon) + ' not on the list</h3><p class="note">' + esc(miss.slice(0, 6).map((x) => x.text).join(', ')) + (miss.length > 6 ? ' and ' + (miss.length - 6) + ' more' : '') + '</p></div><button class="btn small" data-groc="' + ymd(mon) + '">Add them</button></div>' : '') +
     '<section class="panel sec"><div class="sechead"><h3>To buy <span class="meta">' + open.length + '</span></h3></div>' + (open.length ? '<ul class="items">' + open.map(grocRow).join('') + '</ul>' : '<p class="empty">Nothing to buy. Add things above, or plan meals from your recipes and their ingredients appear here.</p>') + '</section>' +
     (got.length ? '<section class="panel sec tgroup"><div class="sechead"><h3>Ticked <span class="meta">' + got.length + '</span></h3><button class="btn small ghost" data-clear="groc">Clear ticked</button></div><ul class="items">' + got.map(grocRow).join('') + '</ul></section>' : '') +
     '<div class="panel sec"><label class="switch"><input type="checkbox" data-autogroc="1"' + (autoGroc() ? ' checked' : '') + '> Add ingredients when a recipe is planned</label><p class="note">Ingredients a meal no longer needs come off again. Anything you type in yourself stays until you tick it or remove it.</p></div>';
@@ -643,17 +655,22 @@ function suggestions() {
   return SG.suggest({ today: new Date(), occ: diaryOcc(), trips: modOn('trips') ? trips() : [], ai: r.ai, mail: r.mail, skip: r.done, items: S.todos, vault: V.vaultSuggestions({ today: new Date(), vault: vaultVisible(), names: memNames }) });
 }
 const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) && forWho(s));
+const cap1 = (x) => (x ? String(x).charAt(0).toUpperCase() + String(x).slice(1) : '');
 function sugRow(s) {
   const td = ymd(new Date());
   if (s.src === 'mail') {
-    const due = !s.date ? 'To-do' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date))) + (s.time ? ', ' + fmtT(s.time) : '');
+    const due = !s.date ? 'No date' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : s.date === td ? 'Do it today' : 'Do it by ' + fmtD(s.date)) + (s.time ? ', ' + fmtT(s.time) : '');
     const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
     return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(due) + ' · from the email ' + from + '</span>' + (s.trip ? '<span class="who">' + tripTag(s) + '</span>' : '') + '</span>' +
       '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
   }
-  const when = s.late ? 'Do it today' : s.time ? 'Remind ' + (s.date === td ? 'today' : fmtD(s.date)) + ', ' + fmtT(s.time) : 'To-do by ' + (s.date === td ? 'today' : fmtD(s.date));
-  const ev = s.sn ? s.sn + ' ' + fmtD(s.on) : s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
-  return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">' + esc(when) + ' · ' + esc(ev) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
+  // Plain words (REV-68): "Time to do it. MOT for the Golf is due Tue Jan 12", not "To-do by today · …".
+  // A reminder written for the night before ("Dentist tomorrow at 9:40") is shown without "tomorrow"
+  // until that night, so it doesn't read as tomorrow on the wrong day.
+  const early = s.time && s.date !== td, text = early ? s.text.replace(/ tomorrow\b/i, '') : s.text;
+  const when = s.late ? 'Overdue, so do it today' : s.time ? 'Reminder ' + (s.date === td ? 'today' : fmtD(s.date)) + ' at ' + fmtT(s.time) : s.date <= td ? 'Time to do it' : 'Do it by ' + fmtD(s.date);
+  const ev = s.time ? 'for ' + fmtD(s.on) : s.sn ? s.sn + ' ' + fmtD(s.on) : s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
+  return '<li class="it sug"><span class="tx">' + esc(text) + '<span class="sn">' + esc(when) + '. ' + esc(cap1(ev)) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
     '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
 }
 function sugPanel(list, { limit, more } = {}) {
@@ -751,7 +768,19 @@ const isPack = (x) => !!x.trip && (x.list || 'Packing') === 'Packing';
 const tripTodos = (t) => S.todos.filter((x) => x.trip === t.id && !isPack(x));
 function tripTag(x) { const t = tripById(x.trip); return t ? '<a class="ttag" href="#trips" title="Part of the ' + esc(t.title) + ' trip">' + esc(t.title) + ' trip</a>' : ''; }
 // Common jobs before a trip, offered as one-tap to-dos (due a few days before) until they've been added.
-const TRIP_JOBS = [['Check in online', 1, /flight/i], ['Book airport parking or a lift', 7, /flight/i], ['Travel insurance', 14, null], ['Get some currency', 5, null], ['Check passports are in date', 30, /flight/i], ['Arrange pet or plant care', 7, null], ['Download tickets and boarding passes', 2, null]];
+// [to-do, days before the trip, only when flying, only when abroad]
+const TRIP_JOBS = [['Check in online', 1, true], ['Book airport parking or a lift', 7, true], ['Travel insurance', 14, false, true], ['Get some currency', 5, false, true], ['Check passports are in date', 30, false, true], ['Arrange pet or plant care', 7], ['Download tickets and boarding passes', 2]];
+// A flight is named, or there's a flight number such as BA 1234 or U2 8001.
+const tripFlying = (t) => /\bflight|\bfly|airport|airways|airlines/i.test(t.bookings || '') || /\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4}\b/.test(t.bookings || '') || (t.srcKeys || []).some((k) => String(k).startsWith('flight'));
+// Is the trip abroad? true or false once the place is found on the map (packing.js), otherwise true if
+// it involves a flight, ferry or Eurostar, and null when there's no way to tell. A UK break such as
+// Center Parcs then gets no passport check or currency (REV-68).
+function tripAbroad(t) {
+  ensurePackWx(t);
+  const p = S.pk[t.id] || {};
+  if (p.place?.cc && p.home?.cc) return p.place.cc !== p.home.cc;
+  return tripFlying(t) || /ferry|eurostar/i.test(t.bookings || '') ? true : null;
+}
 const nextTrip = () => { if (!modOn('trips')) return null; const td = ymd(new Date()); return trips().find((t) => tripEnd(t) >= td); };
 function tripWhen(t) {
   const td = parse(ymd(new Date())), a = parse(t.date), b = parse(tripEnd(t)), n = Math.round((a - td) / 864e5), len = Math.round((b - a) / 864e5) + 1;
@@ -852,10 +881,11 @@ function tfHTML() {
 // The trip's own to-dos. They're the same items as in the main To-dos list.
 function tripPlan(t, trav) {
   const td = tripTodos(t).sort((a, b) => (a.done - b.done) || todoSort(a, b));
-  const two = (x) => String(x).toLowerCase().split(/\s+/).slice(0, 2).join(' ');
-  const have = new Set(td.map((x) => two(x.text)));
-  const flying = /flight|fly|airport/i.test(t.bookings || '') || (t.srcKeys || []).some((k) => k.startsWith('flight'));
-  const jobs = TRIP_JOBS.filter(([txt, , need]) => !have.has(two(txt)) && (!need || flying));
+  // A job counts as done or planned if a trip to-do has all its main words ("Online check-in" = "Check in online").
+  const words = (x) => String(x).toLowerCase().replace(/[^a-z]+/g, ' ').split(' ').filter((w) => w.length > 3);
+  const mine = td.map((x) => new Set(words(x.text)));
+  const flying = tripFlying(t), abroad = tripAbroad(t) === true;
+  const jobs = TRIP_JOBS.filter(([txt, , fly, away]) => !mine.some((w) => words(txt).every((x) => w.has(x))) && (!fly || flying) && (!away || abroad));
   const who = '<select name="who" aria-label="For"><option value="">Anyone</option>' + trav.map((m) => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select>';
   const left = td.filter((x) => !x.done).length;
   return '<div class="plan">' +
@@ -883,7 +913,7 @@ function ensurePackWx(t) {
     const wx = place ? await PK.tripWeather(place, t).catch(() => null) : null;
     const r = { sig, at: Date.now(), place, home, wx };
     try { localStorage.setItem(lk, JSON.stringify(r)); } catch (e) {}
-    S.pk[t.id] = { ...r, state: 'ok' }; if (S.view === 'trips') render();
+    S.pk[t.id] = { ...r, state: 'ok' }; if (S.view === 'trips' || S.view === 'home') render();
   })();
 }
 function packSugs(t, trav) {
@@ -891,15 +921,31 @@ function packSugs(t, trav) {
   const sugs = PK.suggestPacking(t, { trav, place: p.place, home: p.home, wx: p.wx });
   return PK.stillToAdd(sugs, S.todos.filter((x) => x.trip === t.id && isPack(x)), t.packNo);
 }
+// Packing ideas show up two weeks before a trip, not months ahead. Things everyone needs (underwear,
+// pyjamas…) are one row for everyone instead of the same list repeated per person (REV-68).
+const PACK_AHEAD = 14;
+function packRows(list, trav) {
+  const ids = trav.map((m) => m.id), by = new Map();
+  for (const s of list) { if (!s.who) continue; const k = s.key.split(':')[0]; if (!by.has(k)) by.set(k, []); by.get(k).push(s); }
+  const everyone = [...by].filter(([, l]) => trav.length > 1 && ids.every((id) => l.some((x) => x.who === id)) && new Set(l.map((x) => x.text)).size === 1).map(([k, l]) => ({ group: k, text: l[0].text, why: l[0].why, n: l.length }));
+  const inGroup = new Set(everyone.map((g) => g.group));
+  return { everyone, rest: list.filter((s) => !s.who || !inGroup.has(s.key.split(':')[0])) };
+}
 function packSugHTML(t, trav, groups, hasItems) {
   if (tripEnd(t) < ymd(new Date())) return '';
   ensurePackWx(t);
+  const ahead = Math.round((parse(t.date) - todayStart()) / 864e5);
+  if (ahead > PACK_AHEAD) return '<p class="note">Packing ideas from the weather and who’s going show up 2 weeks before, on ' + esc(fmtD(ymd(addDays(parse(t.date), -PACK_AHEAD)))) + '.</p>';
   const p = S.pk[t.id] || {}, list = packSugs(t, trav);
   if (!list.length) return '';
   const where = p.place ? p.place.name + (p.wx ? ' · ' + PK.weatherLine(p.wx) : p.state === 'loading' ? ' · checking the weather…' : '') : p.state === 'loading' ? 'Checking the weather…' : 'Couldn’t place “' + t.title + '” on the map, so there’s no weather. Name the trip after the town or city.';
-  const rows = groups.map(([id, nm, col]) => {
-    const mine = list.filter((s) => s.who === id); if (!mine.length) return '';
-    return '<div class="psrow"><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4><div class="pchips">' + mine.map((s) => '<span class="pchip"' + (s.why ? ' title="' + esc(s.why) + '"' : '') + '><button class="pa" data-padd="' + esc(s.key) + '" data-trip="' + esc(t.id) + '">+ ' + esc(s.text) + '</button><button class="pn" data-pno="' + esc(s.key) + '" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(s.text) + '">×</button></span>').join('') + '</div></div>';
+  const { everyone, rest } = packRows(list, trav);
+  const chip = (s) => '<span class="pchip"' + (s.why ? ' title="' + esc(s.why) + '"' : '') + '><button class="pa" data-padd="' + esc(s.key) + '" data-trip="' + esc(t.id) + '">+ ' + esc(s.text) + '</button><button class="pn" data-pno="' + esc(s.key) + '" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(s.text) + '">×</button></span>';
+  const gchip = (g) => '<span class="pchip"' + (g.why ? ' title="' + esc(g.why) + '"' : '') + '><button class="pa" data-padd="' + esc(g.group) + '" data-pgroup="1" data-trip="' + esc(t.id) + '">+ ' + esc(g.text) + '</button><button class="pn" data-pno="' + esc(g.group) + '" data-pgroup="1" data-trip="' + esc(t.id) + '" aria-label="Not needed: ' + esc(g.text) + '">×</button></span>';
+  const row = (col, nm, chips) => '<div class="psrow"><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4><div class="pchips">' + chips + '</div></div>';
+  const rows = (everyone.length ? row('var(--fam)', 'Everyone, one each', everyone.map(gchip).join('')) : '') + groups.map(([id, nm, col]) => {
+    const mine = rest.filter((s) => s.who === id); if (!mine.length) return '';
+    return row(col, id ? nm : 'Shared', mine.map(chip).join(''));
   }).join('');
   return '<details class="psug" data-ptrip="' + esc(t.id) + '"' + ((S.pkOpen[t.id] ?? hasItems < 5) ? ' open' : '') + '><summary><span class="wlab">Suggested · ' + list.length + '</span><span class="note">' + esc(where) + '</span></summary>' +
     '<div class="psbar"><p class="note">From who’s going, ' + ((n) => (n === 1 ? '1 night' : n ? n + ' nights' : 'a day trip'))(Math.round((parse(tripEnd(t)) - parse(t.date)) / 864e5)) + (p.wx ? ' and the weather' : '') + '. Tap to add, × if you don’t need it.</p><button class="btn small" data-pall="' + esc(t.id) + '">Add all ' + list.length + '</button></div>' + rows + '</details>';
@@ -921,7 +967,7 @@ function vTrips() {
       '<div class="pack"><div class="sechead"><span class="wlab">Packing · ' + packed + ' of ' + items.length + ' packed</span></div>' +
       '<form class="add addpack" data-trip="' + esc(t.id) + '"><input name="text" placeholder="Add something to pack…" required aria-label="Item"><select name="who" aria-label="For">' + groups.map(([id, nm]) => '<option value="' + esc(id) + '">' + esc(nm) + '</option>').join('') + '</select><button class="btn">Add</button></form>' +
       packSugHTML(t, trav, groups, items.length) +
-      '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div></div></section>';
+      (items.length ? '<div class="packgrid">' + groups.map(([id, nm, col]) => { const l = items.filter((x) => (whoArr(x)[0] || '') === id).sort((a, b) => a.done - b.done); return '<div><h4><span class="dot" style="background:' + esc(col) + '"></span> ' + esc(nm) + '</h4>' + (l.length ? '<ul class="items">' + l.map((x) => '<li class="it' + (x.done ? ' done' : '') + '"><input type="checkbox" data-tog="todos" data-id="' + esc(x.id) + '"' + (x.done ? ' checked' : '') + ' aria-label="Packed"><span class="tx">' + esc(x.text) + '</span><button class="x" data-del="todos" data-id="' + esc(x.id) + '" aria-label="Remove">×</button></li>').join('') + '</ul>' : '<p class="empty">Nothing yet</p>') + '</div>'; }).join('') + '</div>' : '') + '</div></section>';
   };
   return '<div class="sechead"><h2>Trips</h2><button class="btn" data-newtrip="1">+ Trip</button></div>' + tfHTML() +
     (up.length ? up.map(card).join('') : '<div class="panel"><p class="empty">No trips planned. Add one with its dates, and it shows on the calendar with a countdown and a packing list for each person.</p></div>') +
@@ -1106,7 +1152,7 @@ async function saveTown(name) {
 const homeCtx = () => ({
   // The assistant only sees the modules the family has switched on.
   members: S.members, mem, whoArr, eventsOn, breakOn: (d) => (modOn('school') ? breakOn(d) : undefined), breaks: () => (modOn('school') ? breaks() : []), hasTerms: modOn('school') && breaks().length > 0,
-  trips: () => (modOn('trips') ? trips() : []), tripEnd, tripOn: (k) => (modOn('trips') ? tripOn(k) : undefined), mealOn, mealName,
+  trips: () => (modOn('trips') ? trips() : []), tripEnd, tripAbroad, tripOn: (k) => (modOn('trips') ? tripOn(k) : undefined), mealOn, mealName,
   usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
   vaultAhead: () => vaultVisible().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
@@ -1140,9 +1186,11 @@ function weekHTML(ctx, clashes) {
   const d0 = todayStart(), days = [...Array(7)].map((_, i) => { const d = addDays(d0, i + 1); return { d, k: ymd(d), evs: eventsOn(d).filter((e) => e.type !== 'trip') }; });
   const max = Math.max(1, ...days.map((x) => x.evs.length)), busiest = days.reduce((a, b) => (b.evs.length > a.evs.length ? b : a), days[0]);
   const bars = '<div class="hbars" role="img" aria-label="' + esc(busiest.evs.length >= 3 ? DOW[busiest.d.getDay()] + ' is the busiest day, with ' + busiest.evs.length + ' things' : 'A quiet week') + '">' + days.map((x) => '<div><span style="height:' + Math.max(4, Math.round(x.evs.length / max * 36)) + 'px"' + (x === busiest && x.evs.length >= 3 ? ' class="peak"' : '') + '></span><small>' + DOW[x.d.getDay()].charAt(0) + '</small></div>').join('') + '</div>';
-  const rows = days.filter((x) => x.evs.length || breakTag(x.d) || tripOn(x.k)).map((x) => {
-    const cl = clashes.filter((c) => c.date === x.k).length, tr = tripOn(x.k), names = x.evs.slice(0, 2).map((e) => (e.time ? fmtT(e.time) + ' ' : '') + e.title);
-    const flags = [breakTag(x.d), tr && tr.title + ' trip', cl && (cl === 1 ? '1 clash' : cl + ' clashes'), x === busiest && x.evs.length >= 3 && 'Busiest day'].filter(Boolean);
+  // A holiday or trip is named on the day it starts (or the first day shown), not under every day of it (REV-68).
+  days.forEach((x, i) => { const prev = i ? days[i - 1] : { d: d0, k: ymd(d0) }, tr = tripOn(x.k), ptr = tripOn(prev.k); x.bt = breakTag(x.d) !== breakTag(prev.d) || i === 0 ? breakTag(x.d) : ''; x.tr = tr && (i === 0 || !ptr || ptr.id !== tr.id) ? tr : null; x.away = !!tr; });
+  const rows = days.filter((x) => x.evs.length || x.bt || x.tr).map((x) => {
+    const cl = clashes.filter((c) => c.date === x.k).length, tr = x.tr, names = x.evs.slice(0, 2).map((e) => (e.time ? fmtT(e.time) + ' ' : '') + e.title);
+    const flags = [x.bt && (x.bt + (breakTag(x.d) === breakTag(addDays(x.d, -1)) ? '' : ' starts')), tr && tr.title + (tr.date === x.k ? ' trip starts' : ' trip'), cl && (cl === 1 ? '1 clash' : cl + ' clashes'), x === busiest && x.evs.length >= 3 && 'Busiest day'].filter(Boolean);
     return '<li><span class="hd">' + DOW[x.d.getDay()].slice(0, 3) + '</span><div><span class="what">' + esc(names.join(', ') || 'Nothing in the diary') + (x.evs.length > 2 ? ' <span class="note">+' + (x.evs.length - 2) + ' more</span>' : '') + '</span>' + (flags.length ? '<span class="note' + (cl ? ' warn' : '') + '">' + esc(flags.join(' · ')) + '</span>' : '') + '</div></li>';
   });
   return '<section class="sec panel hweek">' + bars + (rows.length ? '<ul class="hdays">' + rows.join('') + '</ul>' : '<p class="empty">Nothing in the diary for the next week.</p>') + '</section>';
@@ -1166,7 +1214,7 @@ function briefFacts(me, clashes, due, sugs, look) {
   const bt = breakTag(d), hasTerms = modOn('school') && breaks().length > 0;
   const dayType = bt ? 'No school today (' + bt + ').' : we ? '' : hasTerms ? 'A school day.' : '';
   const t = nextTrip(); let trip = '';
-  if (t) { const n = Math.round((parse(t.date) - d) / 864e5); if (n >= 0 && n <= 30) { const pack = S.todos.filter((x) => x.trip === t.id && isPack(x)); trip = t.title + ' is ' + tripWhen(t) + (n <= 21 && n > 0 && !pack.some((x) => x.done) ? ', and packing hasn’t started' : ''); } }
+  if (t) { const n = Math.round((parse(t.date) - d) / 864e5); if (n >= 0 && n <= 30) { const pack = S.todos.filter((x) => x.trip === t.id && isPack(x)); trip = t.title + ' is ' + tripWhen(t) + (n <= 7 && n > 0 && !pack.some((x) => x.done) ? ', and packing hasn’t started' : ''); } }
   const wx = S.wx.data ? H.weatherSummary(S.wx.data, fmtT) : null, tips = S.wx.data ? H.wearTips(S.wx.data, homeCtx()) : [];
   const who = (e) => { const a = whoArr(e).map(mem).filter(Boolean).map((m) => m.name); return a.length ? a.join(', ') : 'everyone'; };
   // Every fact carries its own day, worked out on this device in the family's own time zone, so the
@@ -1347,15 +1395,6 @@ function vRow(v, st, compact) {
 }
 const vSort = (a, b) => (a.st.next || '9').localeCompare(b.st.next || '9');
 // What needs doing or is coming up soon: expired first, then by date.
-function vaultSoon(limitDays) {
-  const today = todayStart();
-  return vaultVisible().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) }))
-    .filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= limitDays).sort(vSort);
-}
-function vaultSoonPanel() {
-  const l = vaultSoon(21); if (!l.length) return '';
-  return '<section class="sec panel vault"><div class="sechead"><h2>Coming up</h2><a class="btn small ghost" href="' + (modOn('house') ? '#house' : '#family') + '" style="text-decoration:none;display:inline-flex;align-items:center">' + (modOn('house') ? 'House' : 'Birthdays') + '</a></div><ul class="items">' + l.slice(0, 4).map(({ v, st }) => vRow(v, st, true)).join('') + '</ul>' + (l.length > 4 ? '<a class="linkish" href="#house">' + (l.length - 4) + ' more in the Vault</a>' : '') + '</section>';
-}
 const VQUICK = ['birthday', 'anniversary', 'passport', 'licence', 'mot', 'carins', 'homeins', 'boiler', 'tvlicence', 'dentist', 'optician', 'contract'];
 function vHouse() {
   const today = todayStart(), houseItems = () => vaultItems().filter((v) => !V.isCelebration(v)), all = houseItems().filter(forWho).map((v) => ({ v, st: V.vaultStatus(v, today) })).sort(vSort);
@@ -1369,11 +1408,13 @@ function vHouse() {
   if (!all.length) return head + '<div class="panel"><p class="empty">' + (houseItems().length ? 'Nothing here for ' + esc(mem(S.who)?.name || 'this person') + ' yet.' : 'Nothing here yet. Start with the dates that would hurt to miss: insurance, the MOT, passports.') + '</p>' + quick('') + '</div>';
   const soon = all.filter(({ st }) => st.state === 'expired' || st.state === 'act' || st.days <= 30);
   let h = head + (soon.length ? '<section class="panel sec vault vsoon"><div class="sechead"><h3>Needs attention or coming up</h3><span class="meta">' + soon.length + '</span></div><ul class="items">' + soon.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>' : '');
+  // Anything already under "Needs attention or coming up" isn't listed again below it (REV-68).
+  const rest = all.filter((x) => !soon.includes(x));
   let groups;
   if (by === 'person') {
-    groups = S.members.map((m) => [m.name, all.filter(({ v }) => whoArr(v).includes(m.id)), m.color]).concat([['Whole family', all.filter(({ v }) => !whoArr(v).length), 'var(--fam)']]);
-  } else groups = V.VGROUPS.filter((g) => g !== 'Celebrations').map((g) => [g, all.filter(({ v }) => V.catOf(v).group === g)]);
-  h += '<div class="lists vgroups">' + groups.filter(([, l]) => l.length).map(([g, l, col]) => '<section class="panel vault"><div class="sechead"><h3>' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span> ' : '') + esc(g) + ' <span class="meta">' + l.length + '</span></h3></div><ul class="items">' + l.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>').join('') + '</div>';
+    groups = S.members.map((m) => [m.name, rest.filter(({ v }) => whoArr(v).includes(m.id)), m.color]).concat([['Whole family', rest.filter(({ v }) => !whoArr(v).length), 'var(--fam)']]);
+  } else groups = V.VGROUPS.filter((g) => g !== 'Celebrations').map((g) => [g, rest.filter(({ v }) => V.catOf(v).group === g)]);
+  h += (rest.length && soon.length ? '<h3 class="daylabel">Later</h3>' : '') + '<div class="lists vgroups">' + groups.filter(([, l]) => l.length).map(([g, l, col]) => '<section class="panel vault"><div class="sechead"><h3>' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span> ' : '') + esc(g) + ' <span class="meta">' + l.length + '</span></h3></div><ul class="items">' + l.map(({ v, st }) => vRow(v, st)).join('') + '</ul></section>').join('') + '</div>';
   return h + (ideas.length ? quick('Add') : '');
 }
 // Family > Birthdays and anniversaries (they used to live in the Vault).
@@ -1410,7 +1451,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone]'); if (!t) return;
   if (t.dataset.newproj) { openDlg('events', { id: uid(), type: 'project', title: '', target: '', who: [], notes: '', done: false, created: Date.now() }, true, { after: (p) => { location.hash = '#project-' + p.id; } }); return; }
   if (t.dataset.projdone) { const p = projById(t.dataset.projdone); if (p) { put('events', { ...p, done: !p.done, doneAt: !p.done ? Date.now() : 0 }); toast(p.done ? p.title + ' is open again' : p.title + ' is finished. Well done!', () => put('events', p)); } return; }
   if (t.dataset.famadd) { document.activeElement?.blur(); const used = new Set(S.members.map((m) => m.color)); S.members = [...S.members, { id: nextPersonId(), name: 'New person', color: COLOURS.find((c) => !used.has(c)) || COLOURS[S.members.length % COLOURS.length], role: '' }]; render(); const ins = $('view').querySelectorAll('#famForm input[name^=n]'); ins[ins.length - 1]?.select(); toast('Type their name, then press Save family.'); return; }
@@ -1441,6 +1482,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
   if (t.dataset.newrecipe) { openDlg('events', { id: uid(), type: 'recipe', title: '', ingredients: '', link: '', tags: '', notes: '' }, true); return; }
   if (t.dataset.meal) { const [k, sl = 'dinner'] = t.dataset.meal.split('|'), ex = mealAt(k, sl); openDlg('events', ex || { id: mealId(k, sl), type: 'meal', date: k, slot: sl, recipe: '', title: '' }, !ex); return; }
+  if (t.dataset.mslots) { S.mealSlots = true; render(); return; }
   if (t.dataset.mwk) { const v = +t.dataset.mwk; mealOff = v === 0 ? 0 : mealOff + v; render(); return; }
   if (t.dataset.groc) { addWeekToGroceries(parse(t.dataset.groc)); return; }
   if (t.dataset.rtag !== undefined) { recipeTag = t.dataset.rtag; render(); return; }
@@ -1454,7 +1496,14 @@ document.addEventListener('click', (e) => {
   if (t.dataset.padd || t.dataset.pno || t.dataset.pall) {
     const tr = tripById(t.dataset.trip || t.dataset.pall); if (!tr) return;
     const trav = whoArr(tr).length ? whoArr(tr).map(mem).filter(Boolean) : S.members, list = packSugs(tr, trav);
-    if (t.dataset.pall) { const ids = list.map((s) => addPackSug(tr, s)); toast('Added ' + ids.length + ' things to pack', () => ids.forEach((id) => del('todos', id))); return; }
+    if (t.dataset.pall) { if (Math.round((parse(tr.date) - todayStart()) / 864e5) > PACK_AHEAD) return; const ids = list.map((s) => addPackSug(tr, s)); toast('Added ' + ids.length + ' things to pack', () => ids.forEach((id) => del('todos', id))); return; }
+    if (t.dataset.pgroup) { // one row for everyone: add or dismiss it for each person
+      const g = t.dataset.padd || t.dataset.pno, l = list.filter((x) => x.who && x.key.split(':')[0] === g); if (!l.length) return;
+      if (t.dataset.padd) { const ids = l.map((x) => addPackSug(tr, x)); toast('Added ' + l[0].text + ' for ' + ids.length, () => ids.forEach((id) => del('todos', id))); return; }
+      put('events', { ...tr, packNo: [...new Set([...(tr.packNo || []), ...l.map((x) => x.key)])] });
+      toast('Won’t suggest ' + l[0].text.replace(/ ×\d+$/, '') + ' again for this trip', () => { const x = tripById(tr.id); if (x) put('events', { ...x, packNo: (x.packNo || []).filter((k) => !l.some((y) => y.key === k)) }); });
+      return;
+    }
     const s = list.find((x) => x.key === (t.dataset.padd || t.dataset.pno)); if (!s) return;
     if (t.dataset.padd) { addPackSug(tr, s); return; }
     put('events', { ...tr, packNo: [...new Set([...(tr.packNo || []), s.key])] });
