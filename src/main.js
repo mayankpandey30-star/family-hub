@@ -740,7 +740,7 @@ function sugRow(s) {
   // until that night, so it doesn't read as tomorrow on the wrong day.
   const early = s.time && s.date !== td, text = early ? s.text.replace(/ tomorrow\b/i, '') : s.text;
   const when = s.late ? 'Overdue, so do it today' : s.time ? 'Reminder ' + (s.date === td ? 'today' : fmtD(s.date)) + ' at ' + fmtT(s.time) : s.date <= td ? 'Time to do it' : 'Do it by ' + fmtD(s.date);
-  const ev = s.time ? 'for ' + fmtD(s.on) : s.sn ? s.sn + ' ' + fmtD(s.on) : s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on);
+  const ev = (s.time ? 'for ' + fmtD(s.on) : s.sn ? s.sn + ' ' + fmtD(s.on) : s.text.toLowerCase().includes(String(s.why).toLowerCase().slice(0, 20)) ? 'on ' + fmtD(s.on) : s.why + ' is ' + fmtD(s.on)) + (s.before ? '. Best done before the ' + s.before + ' trip' : '');
   return '<li class="it sug"><span class="tx">' + esc(text) + '<span class="sn">' + esc(when) + '. ' + esc(cap1(ev)) + '</span>' + (s.who.length || s.trip ? '<span class="who">' + (s.who.length ? whoTags(s) : '') + tripTag(s) + '</span>' : '') + '</span>' +
     '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
 }
@@ -990,6 +990,38 @@ function ensurePackWx(t) {
     S.pk[t.id] = { ...r, state: 'ok' }; if (S.view === 'trips' || S.view === 'home') render();
   })();
 }
+// Ready to go: the few things that make or break a trip, ticked off from what the app already knows (REV-70).
+function tripReady(t) {
+  const td = ymd(new Date()), trav = whoArr(t).length ? whoArr(t).map(mem).filter(Boolean) : S.members, out = [];
+  const abroad = tripAbroad(t) === true, flying = tripFlying(t), tt = tripTodos(t), has = (re) => tt.filter((x) => re.test(x.text));
+  out.push(t.bookings ? { ok: 1, text: 'Bookings saved' } : { bad: 1, text: 'No bookings saved yet' });
+  if (abroad && modOn('house')) {
+    const pl = (S.pk[t.id] || {}).place, rule = H.passportRule(pl, tripEnd(t)), pps = vaultItems().filter((v) => v.cat === 'passport');
+    const bad = [], none = [];
+    for (const m of trav) {
+      const v = pps.find((x) => whoArr(x).includes(m.id)); if (!v) { none.push(m.name); continue; }
+      const st = V.vaultStatus(v, todayStart());
+      if (st.next < t.date || (rule && st.next < rule.need)) bad.push(m.name);
+    }
+    out.push(bad.length ? { bad: 1, text: H.list(bad) + '’s passport ' + (bad.length > 1 ? 'dates don’t' : 'date doesn’t') + ' work for this trip', href: '#house' } : none.length ? { text: 'No passport date saved for ' + H.list(none), href: '#house' } : { ok: 1, text: 'Passports valid' + (rule ? ' for ' + rule.country : '') });
+  }
+  if (flying) {
+    const fl = homeFlights().filter((f) => f.tripId === t.id), plans = jPlans();
+    if (fl.length) out.push(fl.every((f) => plans[f.key]) ? { ok: 1, text: 'Getting to the airport planned' } : { text: 'Getting to ' + J.airportName(fl[0]) + ' not planned yet', href: '#home' });
+    const ci = has(/check.?in/i);
+    out.push(ci.length && ci.every((x) => x.done) ? { ok: 1, text: 'Checked in' } : { text: 'Online check-in' + (ci[0]?.due ? ' · ' + fmtD(ci[0].due) : '') });
+  }
+  if (abroad) { const ins = has(/insurance/i); out.push(ins.length && ins.every((x) => x.done) ? { ok: 1, text: 'Travel insurance' } : { text: 'Travel insurance not sorted' }); }
+  const n = Math.round((parse(t.date) - parse(td)) / 864e5);
+  if (n <= 7) { const pk = S.todos.filter((x) => x.trip === t.id && isPack(x)); out.push(pk.length && pk.every((x) => x.done) ? { ok: 1, text: 'All packed' } : { text: pk.some((x) => x.done) ? 'Packing started' : 'Packing not started' }); }
+  return out;
+}
+function readyHTML(t) {
+  if (tripEnd(t) < ymd(new Date())) return '';
+  const l = tripReady(t), ok = l.filter((x) => x.ok).length;
+  const mark = (x) => '<span class="rmark ' + (x.ok ? 'ok' : x.bad ? 'bad' : 'todo') + '" aria-label="' + (x.ok ? 'Done' : x.bad ? 'Problem' : 'Not done yet') + '">' + (x.ok ? '✓' : x.bad ? '!' : '') + '</span>';
+  return '<div class="ready"><span class="wlab">Ready to go · ' + ok + ' of ' + l.length + '</span><ul>' + l.sort((a, b) => (b.bad || 0) - (a.bad || 0) || (a.ok || 0) - (b.ok || 0)).map((x) => '<li>' + mark(x) + (x.href ? '<a href="' + esc(x.href) + '">' + esc(x.text) + '</a>' : esc(x.text)) + '</li>').join('') + '</ul></div>';
+}
 function packSugs(t, trav) {
   const p = S.pk[t.id] || {};
   const sugs = PK.suggestPacking(t, { trav, place: p.place, home: p.home, wx: p.wx });
@@ -1035,6 +1067,7 @@ function vTrips() {
     const n = Math.round((parse(t.date) - parse(td)) / 864e5), len = Math.round((parse(tripEnd(t)) - parse(t.date)) / 864e5) + 1;
     return '<section class="panel trip" style="--h:' + tripHue(t) + '"><div class="trhead"><div><h3 data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '</h3><p class="note">' + esc(fmtD(t.date)) + (tripEnd(t) !== t.date ? ' to ' + esc(fmtD(tripEnd(t))) : '') + ' · ' + len + (len === 1 ? ' day' : ' days') + ' · ' + esc(whoArr(t).length ? trav.map((m) => m.name).join(', ') : 'Everyone') + '</p></div>' +
       '<div class="count"><b>' + (n > 0 ? n : '') + '</b><span>' + esc(n > 0 ? (n === 1 ? 'day to go' : 'days to go') : tripWhen(t)) + '</span></div></div>' +
+      readyHTML(t) +
       (t.auto ? '<p class="note autonote">Added from your bookings. <button class="linkish" data-edit="events" data-id="' + esc(t.id) + '">Edit</button> or delete it if it isn’t right.</p>' : '') +
       (t.bookings ? '<div class="book"><span class="wlab">Bookings</span><p>' + esc(t.bookings) + '</p></div>' : '<p class="note"><button class="linkish" data-edit="events" data-id="' + esc(t.id) + '">Add flights, hotel and other bookings</button></p>') +
       tripPlan(t, trav) +
@@ -1048,12 +1081,56 @@ function vTrips() {
     (past.length ? '<details style="margin-top:20px"><summary style="cursor:pointer;font-weight:600;min-height:44px">Past trips (' + past.length + ')</summary><ul class="items">' + past.map((t) => '<li class="it"><span class="tx" data-edit="events" data-id="' + esc(t.id) + '">' + esc(t.title) + '<span class="sn">' + esc(fmtD(t.date)) + ' to ' + esc(fmtD(tripEnd(t))) + '</span></span></li>').join('') + '</ul></details>' : '');
 }
 
+// Holidays: who's with the children each weekday, and what to get ready before term (REV-71).
+function holidayPlanHTML(hol, back, kids) {
+  if (!kids.length) return '';
+  const d0 = todayStart(), start = parse(hol.start) > d0 ? parse(hol.start) : d0, ctx = homeCtx();
+  const gaps = H.findCareGaps({ ...ctx, done: new Set() }, Math.min(42, Math.round((back - d0) / 864e5)));
+  const rows = [];
+  for (let d = start; d < back; d = addDays(d, 1)) {
+    if (d.getDay() === 0 || d.getDay() === 6) continue;
+    const k = ymd(d), away = ctx.awayOn(k), tr = tripOn(k), g = gaps.find((x) => x.date === k);
+    const evs = eventsOn(d).filter((e) => !e.type || e.type === 'trip'), care = evs.find((e) => /grand|granny|\bnan|gran\b|childmind|nanny|babysit|club|camp|play ?date|nursery|childcare|au pair/i.test(e.title || ''));
+    let st, txt;
+    if (tr && kids.every((m) => away.has(m.id) || (tr.date === k && (!whoArr(tr).length || whoArr(tr).includes(m.id))))) { st = 'ok'; txt = tr.title; }
+    else if (g) { st = 'bad'; txt = 'nobody ' + (g.from === '08:00' && g.to === '20:00' ? 'all day' : 'from ' + fmtT(g.from) + ' to ' + fmtT(g.to)); }
+    else if (care) { st = 'ok'; txt = care.title; }
+    else if (!evs.some((e) => !whoArr(e).length || whoArr(e).some((id) => !H.isKid(mem(id) || {})))) { st = 'todo'; txt = 'nothing planned'; }
+    else { st = 'ok'; txt = 'someone’s home'; }
+    const last = rows[rows.length - 1];
+    if (last && last.st === st && last.txt === txt && st !== 'bad') { last.to = k; last.n++; } else rows.push({ from: k, to: k, st, txt, n: 1 });
+  }
+  const lab = (r) => (r.from === r.to ? DOW[parse(r.from).getDay()].slice(0, 3) + ' ' + parse(r.from).getDate() : parse(r.from).getDate() + ' ' + MON[parse(r.from).getMonth()] + ' to ' + parse(r.to).getDate() + ' ' + MON[parse(r.to).getMonth()]) + (r.st === 'todo' && r.n > 1 ? ' · ' + r.n + ' days' : '');
+  const mark = (st) => '<span class="rmark ' + st + '">' + (st === 'ok' ? '✓' : st === 'bad' ? '!' : '') + '</span>';
+  const kw = S.events.filter((e) => !e.type && e.repeat === 'termweekly' && kids.some((m) => whoArr(e).includes(m.id))).map((e) => e.title + ' ' + DOW[parse(e.date).getDay()].slice(0, 3));
+  const lastDay = ymd(addDays(back, -1));
+  return '<section class="panel sec ready hplan"><span class="wlab">Who’s with ' + esc(H.list(kids.map((m) => m.name))) + '? · weekdays</span><ul>' + rows.map((r) => '<li>' + mark(r.st) + '<b>' + esc(lab(r)) + '</b>&nbsp;' + esc(r.txt) + (r.st !== 'ok' ? ' <button class="linkish" data-new="events" data-date="' + esc(r.from) + '">Add</button>' : '') + '</li>').join('') + '</ul></section>' +
+    '<section class="panel sec"><div class="sechead"><h3>Before term starts</h3><span class="meta">' + esc(fmtD(ymd(back))) + '</span></div><ul class="items">' +
+    '<li class="it"><span class="hwhen">' + esc(fmtD(lastDay).split(' ').slice(0, 1).join('')) + '</span><span class="tx">Uniform, PE kit and bags ready</span>' + (S.todos.some((t) => /uniform/i.test(t.text) && t.due === lastDay) ? '' : '<button class="btn small" data-schooltodo="' + esc(lastDay) + '">Add to-do</button>') + '</li>' +
+    (kw.length ? '<li class="it"><span class="hwhen">' + esc(fmtD(ymd(back)).split(' ')[0]) + '</span><span class="tx">Back to school' + '<span class="sn">' + esc(kw.join(', ')) + ' start again that week</span></span></li>' : '') + '</ul></section>';
+}
+// Term time: what's on at school this week beyond the usual routine (REV-71).
+function schoolWeekHTML(kids) {
+  const d0 = todayStart(), out = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(d0, i);
+    for (const e of eventsOn(d)) if (!e.type && !isSchoolRepeat(e) && whoArr(e).length && whoArr(e).every((id) => kids.some((m) => m.id === id)) && (/school|class|year \d|nativity|uniform|assembly|parents|trip|sports day|inset|concert|play/i.test(e.title + ' ' + (e.notes || '')))) out.push({ d, e });
+  }
+  const todos = S.todos.filter((t) => !t.done && (t.list === 'School') && (!t.due || t.due <= ymd(addDays(d0, 7))));
+  if (!out.length && !todos.length) return '';
+  return '<section class="panel sec"><div class="sechead"><h3>This week at school</h3></div><ul class="items">' + out.map(({ d, e }) => '<li class="it"><span class="hwhen">' + esc(i0(d)) + '</span><span class="tx" data-edit="events" data-id="' + esc(e.id) + '">' + esc(e.title) + (e.time ? '<span class="sn">' + esc(fmtT(e.time)) + '</span>' : '') + '</span></li>').join('') + todos.map((t) => todoItem(t)).join('') + '</ul></section>';
+}
+const i0 = (d) => (ymd(d) === ymd(todayStart()) ? 'Today' : DOW[d.getDay()].slice(0, 3));
 function vSchool() {
   const now = new Date(), d = new Date(now.getFullYear(), now.getMonth(), now.getDate()), td = ymd(d);
   const bl = breaks(), cur = breakOn(d), next = bl.find((b) => b.start > td);
   const days = (k) => Math.round((parse(k) - d) / 864e5);
+  // In the holidays (or the last few days before them) School becomes a childcare plan (REV-71).
+  const hol = cur || (next && days(next.start) <= 3 ? next : null);
+  const backOn = (b) => { let x = addDays(parse(b.end), 1); while (x.getDay() === 0 || x.getDay() === 6 || breakOn(x)) x = addDays(x, 1); return x; };
   let status;
-  if (cur) { let back = addDays(parse(cur.end), 1); while (back.getDay() === 0 || back.getDay() === 6 || breakOn(back)) back = addDays(back, 1); status = '<h3>' + esc(cur.name || 'School holiday') + '</h3><p class="note">No school today. Back on ' + esc(fmtD(ymd(back))) + '.</p>'; }
+  if (hol && !cur) { const back = backOn(hol); status = '<h3>' + esc(hol.name || 'School holiday') + '</h3><p class="note">From ' + (days(hol.start) === 1 ? 'tomorrow' : esc(fmtD(hol.start))) + '. Back on ' + esc(fmtD(ymd(back))) + '.</p>'; }
+  else if (cur) { let back = addDays(parse(cur.end), 1); while (back.getDay() === 0 || back.getDay() === 6 || breakOn(back)) back = addDays(back, 1); status = '<h3>' + esc(cur.name || 'School holiday') + '</h3><p class="note">No school today. Back on ' + esc(fmtD(ymd(back))) + '.</p>'; }
   else status = '<h3>' + (d.getDay() === 0 || d.getDay() === 6 ? 'Weekend' : 'Term time') + '</h3><p class="note">' + (next ? esc(next.name || 'Next holiday') + (next.start === next.end ? ' on ' : ' starts ') + esc(fmtD(next.start)) + ', in ' + days(next.start) + (days(next.start) === 1 ? ' day.' : ' days.') : 'Add the school holidays below so routines skip them.') + '</p>';
   const sch = S.events.filter((e) => !e.type && isSchoolRepeat(e));
   const kids = S.members.filter((m) => /daughter|son|child|kid/i.test(m.role || '') || sch.some((e) => whoArr(e).includes(m.id)));
@@ -1070,7 +1147,8 @@ function vSchool() {
   const bRow = (b) => '<li class="it"><span class="tx">' + esc(b.name || 'School holiday') + '<span class="sn">' + (b.start === b.end ? esc(fmtD(b.start)) : esc(fmtD(b.start)) + ' to ' + esc(fmtD(b.end))) + '</span></span><button class="x" data-delbreak="' + esc(b.start + '|' + (b.name || '')) + '" aria-label="Remove ' + esc(b.name || 'holiday') + '">×</button></li>';
   return '<div class="sechead"><h2>School</h2><button class="btn" data-new="events" data-repeat="schoolday">+ School routine</button></div>' +
     '<section class="panel sec">' + status + '</section>' +
-    '<div class="sec">' + (table || '<div class="panel"><p class="empty">Add a role of Daughter or Son on the Family tab to give each child a timetable.</p></div>') + '</div>' +
+    (hol ? holidayPlanHTML(hol, backOn(hol), kids) : schoolWeekHTML(kids)) +
+    (hol && table ? '<details class="sec fold"><summary>Weekly routine in term time</summary>' + table + '</details>' : '<div class="sec">' + (table || '<div class="panel"><p class="empty">Add a role of Daughter or Son on the Family tab to give each child a timetable.</p></div>') + '</div>') +
     '<section class="panel sec terms"><div class="sechead"><h3>Holidays and INSET days</h3>' + (past ? '<span class="meta">' + past + ' past</span>' : '') + '</div>' +
     '<p class="note">School routines skip these dates on their own. Leave “To” empty for a single day.</p>' +
     '<form class="add addbreak" id="addBreak"><input name="name" placeholder="Half term, INSET day…" required aria-label="Name"><input type="date" name="start" required aria-label="From"><input type="date" name="end" aria-label="To (optional)"><button class="btn">Add</button></form>' +
@@ -1227,7 +1305,7 @@ async function saveTown(name) {
 const homeCtx = () => ({
   // The assistant only sees the modules the family has switched on.
   members: S.members, mem, whoArr, eventsOn, breakOn: (d) => (modOn('school') ? breakOn(d) : undefined), breaks: () => (modOn('school') ? breaks() : []), hasTerms: modOn('school') && breaks().length > 0,
-  trips: () => (modOn('trips') ? trips() : []), tripEnd, tripAbroad, tripOn: (k) => (modOn('trips') ? tripOn(k) : undefined), mealOn, mealName,
+  trips: () => (modOn('trips') ? trips() : []), tripEnd, tripAbroad, tripPlace: (t) => { tripAbroad(t); return S.pk[t.id] || {}; }, tripOn: (k) => (modOn('trips') ? tripOn(k) : undefined), mealOn, mealName,
   usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
   vaultAhead: () => vaultVisible().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
@@ -1430,20 +1508,61 @@ function needsPool(me) {
   jSoon.forEach((f) => out.push({ key: jKey(f), mod: 'trips', tier: 1, sort: f.date, card: () => journeyCard(f), fact: f }));
   const clashes = H.findClashes(ctx);
   clashes.forEach((c) => out.push({ key: c.key, mod: 'planner', tier: 2, sort: c.date, card: () => clashCard(c), fact: c }));
-  // Passport checks become urgent 6 weeks before the trip; until then they wait in Coming up.
-  const look = H.lookAhead(ctx).concat(projectLook());
-  look.filter((x) => x.key.startsWith('home:pp:') && Math.round((parse(x.sort) - d) / 864e5) <= 42)
-    .forEach((x) => out.push({ key: x.key, mod: 'trips', tier: 1, sort: x.sort, row: () => lookRow(x), look: x }));
+  // Childcare gaps and "who takes them?" (REV-70). A gap the clash card already covers isn't raised twice.
+  H.findCareGaps(ctx).filter((g) => !clashes.some((c) => c.date === g.date && c.e.time >= g.from && c.e.time < g.to))
+    .forEach((g) => out.push({ key: g.key, mod: modOn('school') ? 'school' : 'planner', tier: 2, sort: g.date, card: () => careCard(g), fact: g }));
+  H.findLifts(ctx).forEach((x) => out.push({ key: x.key, mod: 'planner', tier: 2, sort: x.date + 'z', card: () => liftCard(x), fact: x }));
+  // A passport that won't do for a trip is urgent up to 4 months ahead. A general "check the rules"
+  // becomes a deadline 6 weeks before. Until then both wait in Coming up.
+  const look = H.lookAhead(ctx).concat(projectLook()).concat(bookedLook());
+  const ahead = (x) => Math.round((parse(x.sort) - d) / 864e5);
+  look.filter((x) => (x.key.startsWith('home:pp:') && (x.bad ? ahead(x) <= 120 : ahead(x) <= 42)) || x.key.startsWith('home:booked:'))
+    .forEach((x) => out.push({ key: x.key, mod: 'trips', tier: x.bad ? 1 : 3, sort: x.sort, row: () => lookRow(x), look: x }));
+  const ppBad = new Set(out.filter((x) => x.look?.bad).map((x) => x.look.vid));
+  const nt = nextTrip(), ntSoon = nt && Math.round((parse(nt.date) - d) / 864e5) <= 21 && nt.date > td;
   S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).forEach((t) => out.push({ key: 'todo:' + t.id, mod: t.trip ? 'trips' : 'planner', tier: 3, sort: t.due, row: () => todoItem(t), todo: t }));
   if (S.mode !== 'loading') suggestions().forEach((sg) => {
+    if (sg.vid && ppBad.has(sg.vid)) return; // the passport card above already says to renew it
     const v = sg.vid ? S.events.find((e) => e.id === sg.vid) : null;
+    // Something due soon after the trip is best done before you go.
+    if (v && ntSoon && !V.isCelebration(v) && sg.on && sg.on >= nt.date && sg.on <= ymd(addDays(parse(tripEnd(nt)), 21))) sg = { ...sg, before: nt.title };
     const tier = v ? (HARD.has(v.cat) ? 3 : 4) : sg.src === 'mail' ? 3 : 4;
     out.push({ key: sg.key, mod: v ? (V.isCelebration(v) ? 'family' : 'house') : sg.trip ? 'trips' : 'planner', tier, sort: sg.late ? '0' : sg.date || td, row: () => sugRow(sg), sug: sg });
   });
   out.sort((a, b) => a.tier - b.tier || a.sort.localeCompare(b.sort));
   return { list: out, clashes, jSoon, look: look.filter((x) => !out.some((o) => o.key === x.key)) };
 }
-const lookRow = (x) => '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a><button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>';
+const lookRow = (x) => '<li class="it' + (x.bad ? ' bad' : '') + '"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a>' + (x.todo ? '<button class="btn small" data-looktodo="' + esc(x.key) + '" data-text="' + esc(x.todo) + '">Add to-do</button>' : '') + '<button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>';
+// Trips with nothing booked yet, within 3 months (REV-70).
+function bookedLook() {
+  if (!modOn('trips')) return [];
+  const d = todayStart(), td = ymd(d), done = new Set(sugRec().done || []);
+  return trips().filter((t) => t.date > td && !t.auto && !String(t.bookings || '').trim() && Math.round((parse(t.date) - d) / 864e5) <= 90)
+    .map((t) => ({ key: 'home:booked:' + t.id, when: fmtDL(t.date), sort: t.date, href: '#trips', title: 'Is ' + t.title + ' booked?', sub: 'No bookings saved for ' + fmtD(t.date) + (tripEnd(t) !== t.date ? ' to ' + fmtD(tripEnd(t)) : '') + '. Add them on the trip so the app can plan around them, or book soon.' }))
+    .filter((x) => !done.has(x.key));
+}
+// Nobody is home with the children (REV-70).
+function careCard(g) {
+  const when = g.date === ymd(new Date()) ? 'Today' : g.date === ymd(addDays(new Date(), 1)) ? 'Tomorrow' : DOW[parse(g.date).getDay()] + ' ' + fmtD(g.date).split(' ').slice(1).join(' ');
+  const names = H.list(g.kids.map((m) => m.name)), all = g.from === '08:00' && g.to === '20:00';
+  const why = g.why.map(({ g: p, e }) => p.name + ': ' + (e ? e.title.replace(new RegExp('^' + p.name + '\\s*[–-]?\\s*'), '') + ' ' + fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'busy')).join('. ');
+  const day = DOW[parse(g.date).getDay()];
+  return '<section class="sec panel hclash hcare"><p class="hsrc warn">' + svgI('<circle cx="9" cy="7" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M14 20c0-2.5 1.3-4.5 3-4.5s3.5 2 3.5 4.5"/>', 15) + 'Childcare · ' + esc(when) + '</p>' +
+    '<h3>Who has ' + esc(names) + (all ? '' : ' from ' + esc(fmtT(g.from)) + ' to ' + esc(fmtT(g.to))) + ' on ' + esc(day) + '?</h3>' +
+    '<p class="note">' + (g.holiday ? 'No school. ' : '') + esc(why) + '.</p>' +
+    (g.near ? '<p class="hrec"><b>Suggested: ask about ' + esc(g.near.e.title) + '.</b> That’s on ' + esc(DOW[parse(g.near.d).getDay()]) + ', so maybe ' + esc(day) + ' too?</p>' : '<p class="hrec"><b>Suggested:</b> a grandparent, a friend, or a holiday club. Put it in the diary so everyone knows.</p>') +
+    '<div class="acts"><button class="btn small" data-new="events" data-date="' + esc(g.date) + '">Add who has them</button><button class="btn small ghost" data-sugno="' + esc(g.key) + '">It’s sorted</button></div></section>';
+}
+// A child's plan with no grown-up on it: who's taking them? (REV-70)
+function liftCard(x) {
+  const e = x.e, me = meMember(), when = x.date === ymd(new Date()) ? 'Today' : x.date === ymd(addDays(new Date(), 1)) ? 'Tomorrow' : DOW[parse(x.date).getDay()];
+  const kids = H.list(x.kids.map((m) => m.name)), title = String(e.title).replace(new RegExp('^(' + x.kids.map((m) => m.name).join('|') + ')\\s*[–-]\\s*'), '');
+  const btns = x.free.map((g) => '<button class="btn small' + (x.free.length === 1 || (me && g.id === me.id) ? '' : ' ghost') + '" data-lift="' + esc(e.id) + '" data-by="' + esc(g.id) + '">' + esc(me && g.id === me.id ? 'I’ll take ' + kids : g.name + ' takes ' + kids) + '</button>').join('');
+  return '<section class="sec panel hclash hlift"><p class="hsrc">' + svgI('<path d="M5 17h14l-1.5-5h-11z"/><circle cx="8" cy="18" r="1.5"/><circle cx="16" cy="18" r="1.5"/><path d="M7 12l1.5-4h7l1.5 4"/>', 15) + 'Getting there · ' + esc(when) + '</p>' +
+    '<h3>Who’s taking ' + esc(kids) + ' to ' + esc(title) + ' at ' + esc(fmtT(e.time)) + '?</h3>' +
+    '<p class="note">' + esc(H.list(x.free.map((g) => (me && g.id === me.id ? 'You' : g.name)))) + (x.free.length === 1 ? ' is' : ' are') + ' free then.</p>' +
+    '<div class="acts">' + btns + '<button class="btn small ghost" data-sugno="' + esc(x.key) + '">It’s sorted</button></div></section>';
+}
 // Cards stand alone; rows next to each other share one panel.
 function poolHTML(items) {
   let h = '', rows = '';
@@ -1472,7 +1591,7 @@ function comingUp(ctx, clashes, look) {
   const t = nextTrip();
   if (t && Math.round((parse(t.date) - d0) / 864e5) <= 60) {
     const todos = tripTodos(t), pack = S.todos.filter((x) => x.trip === t.id && isPack(x)), n = Math.round((parse(t.date) - d0) / 864e5);
-    rows.push({ sort: t.date, when: n <= 0 ? 'Now' : fmtDL(t.date), title: t.title + ' trip ' + tripWhen(t), sub: [todos.length && todos.filter((x) => x.done).length + ' of ' + todos.length + ' to-dos done', pack.length && pack.filter((x) => x.done).length + ' of ' + pack.length + ' packed', !t.bookings && 'no bookings saved yet'].filter(Boolean).join(' · '), href: '#trips' });
+    rows.push({ sort: t.date, when: n <= 0 ? 'Now' : fmtDL(t.date), title: t.title + ' trip ' + tripWhen(t), sub: ((r) => r.filter((x) => x.ok).length + ' of ' + r.length + ' ready' + (r.some((x) => x.bad) ? ' · ' + r.find((x) => x.bad).text : ''))(tripReady(t)), href: '#trips' });
   }
   projects().filter((p) => !p.done && p.target).forEach((p) => { const pr = P.progress(p, S.todos); rows.push({ sort: p.target, when: fmtDL(p.target), title: p.title, sub: (pr.total ? pr.done + ' of ' + pr.total + ' done' : 'No steps yet') + ' · project target', href: '#project-' + p.id }); });
   look.forEach((x) => rows.push({ ...x }));
@@ -1681,7 +1800,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-looktodo],[data-lift],[data-schooltodo],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
   if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
   if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
   if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
@@ -1716,6 +1835,9 @@ document.addEventListener('click', (e) => {
   if (t.dataset.wk) { const v = +t.dataset.wk; S.weekOff = v === 0 ? 0 : S.weekOff + v; render(); return; }
   if (t.dataset.newrecipe) { openDlg('events', { id: uid(), type: 'recipe', title: '', ingredients: '', link: '', tags: '', notes: '' }, true); return; }
   if (t.dataset.meal) { const [k, sl = 'dinner'] = t.dataset.meal.split('|'), ex = mealAt(k, sl); openDlg('events', ex || { id: mealId(k, sl), type: 'meal', date: k, slot: sl, recipe: '', title: '' }, !ex); return; }
+  if (t.dataset.looktodo) { const id = uid(); put('todos', { id, text: t.dataset.text, list: 'Home', who: [], due: ymd(new Date()), done: false, created: Date.now() }); markSuggestions([t.dataset.looktodo], true); toast('Added “' + t.dataset.text + '” for today', () => { del('todos', id, true); markSuggestions([t.dataset.looktodo], false); }); return; }
+  if (t.dataset.lift) { const ev = S.events.find((x) => x.id === t.dataset.lift), g = mem(t.dataset.by); if (ev && g) { put('events', { ...ev, who: [...new Set([...whoArr(ev), g.id])] }); toast(g.name + ' is on ' + ev.title + ' now', () => put('events', ev)); } return; }
+  if (t.dataset.schooltodo) { const id = uid(); put('todos', { id, text: 'Uniform, PE kit and bags ready', list: 'School', who: [], due: t.dataset.schooltodo, done: false, created: Date.now() }); toast('Added for ' + fmtD(t.dataset.schooltodo), () => del('todos', id, true)); return; }
   if (t.dataset.needsall) { S.needsAll = !S.needsAll; render(); return; }
   if (t.dataset.upall) { S.upAll = !S.upAll; render(); return; }
   if (t.dataset.mslots) { S.mealSlots = true; render(); return; }

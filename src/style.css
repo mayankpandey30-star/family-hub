@@ -682,3 +682,15 @@ form.add:not(.townForm):focus-within>input:first-child,form.add:not(.townForm):h
 .hup .hwhen{min-width:64px}
 /* the first headings sit on the dark hero's lower edge */
 .home .grid2>div>.sechead:first-child h2,.home .grid2>div>.sechead:first-child .meta,.home .grid2>div>.sechead:first-child .linkish{color:#fff;position:relative}
+/* trip readiness and the new checks (REV-70) */
+.ready{margin:10px 0 14px;padding:12px 14px;border-radius:14px;background:var(--sunk)}
+.ready ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+.ready li{display:flex;align-items:center;gap:8px;font-size:14px}
+.ready a{color:inherit}
+.rmark{width:18px;height:18px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff}
+.rmark.ok{background:#16a37a}.rmark.bad{background:#e5484d}.rmark.todo{border:2px solid var(--line2,#c9ccd8)}
+.hlook .it.bad .tx{color:var(--warn,#c2410c)}
+.hlook .it .btn.small{flex:none;align-self:center}
+/* School in the holidays (REV-71) */
+.hplan li b{font-weight:600}
+details.fold>summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
