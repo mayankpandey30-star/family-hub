@@ -675,3 +675,6 @@ form.add:not(.townForm):focus-within>input:first-child,form.add:not(.townForm):h
 .wd.meal h3 .htag{margin-left:6px}
 
 .hrec{margin:8px 0 0;font-size:14px}
+/* modules still to come: greyed-out tabs */
+#tabs a.soon,#moreSheet a.soon{opacity:.45}
+#moreSheet a.soon .meta{margin-left:6px}
