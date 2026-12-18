@@ -1104,7 +1104,7 @@ function holidayPlanHTML(hol, back, kids) {
   const mark = (st) => '<span class="rmark ' + st + '">' + (st === 'ok' ? '✓' : st === 'bad' ? '!' : '') + '</span>';
   const kw = S.events.filter((e) => !e.type && e.repeat === 'termweekly' && kids.some((m) => whoArr(e).includes(m.id))).map((e) => e.title + ' ' + DOW[parse(e.date).getDay()].slice(0, 3));
   const lastDay = ymd(addDays(back, -1));
-  return '<section class="panel sec ready hplan"><span class="wlab">Who’s with ' + esc(H.list(kids.map((m) => m.name))) + '? · weekdays</span><ul>' + rows.map((r) => '<li>' + mark(r.st) + '<b>' + esc(lab(r)) + '</b>&nbsp;' + esc(r.txt) + (r.st !== 'ok' ? ' <button class="linkish" data-new="events" data-date="' + esc(r.from) + '">Add</button>' : '') + '</li>').join('') + '</ul></section>' +
+  return '<section class="panel sec ready hplan"><span class="wlab">Who’s with ' + esc(H.list(kids.map((m) => m.name))) + '? · weekdays</span><ul>' + rows.map((r) => '<li>' + mark(r.st) + '<span class="pl"><b>' + esc(lab(r)) + '</b> · ' + esc(r.txt) + '</span>' + (r.st !== 'ok' ? '<button class="linkish" data-new="events" data-date="' + esc(r.from) + '">Add</button>' : '') + '</li>').join('') + '</ul></section>' +
     '<section class="panel sec"><div class="sechead"><h3>Before term starts</h3><span class="meta">' + esc(fmtD(ymd(back))) + '</span></div><ul class="items">' +
     '<li class="it"><span class="hwhen">' + esc(fmtD(lastDay).split(' ').slice(0, 1).join('')) + '</span><span class="tx">Uniform, PE kit and bags ready</span>' + (S.todos.some((t) => /uniform/i.test(t.text) && t.due === lastDay) ? '' : '<button class="btn small" data-schooltodo="' + esc(lastDay) + '">Add to-do</button>') + '</li>' +
     (kw.length ? '<li class="it"><span class="hwhen">' + esc(fmtD(ymd(back)).split(' ')[0]) + '</span><span class="tx">Back to school' + '<span class="sn">' + esc(kw.join(', ')) + ' start again that week</span></span></li>' : '') + '</ul></section>';
@@ -1532,7 +1532,7 @@ function needsPool(me) {
   out.sort((a, b) => a.tier - b.tier || a.sort.localeCompare(b.sort));
   return { list: out, clashes, jSoon, look: look.filter((x) => !out.some((o) => o.key === x.key)) };
 }
-const lookRow = (x) => '<li class="it' + (x.bad ? ' bad' : '') + '"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a>' + (x.todo ? '<button class="btn small" data-looktodo="' + esc(x.key) + '" data-text="' + esc(x.todo) + '">Add to-do</button>' : '') + '<button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>';
+const lookRow = (x) => '<li class="it' + (x.bad ? ' bad' : '') + '"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + '<span class="sn">' + esc(x.sub) + '</span></a>' + (x.todo ? '<span class="brk"></span><button class="btn small lt" data-looktodo="' + esc(x.key) + '" data-text="' + esc(x.todo) + '">Add to-do</button>' : '') + '<button class="x" data-sugno="' + esc(x.key) + '" aria-label="Dismiss" title="Not needed">×</button></li>';
 // Trips with nothing booked yet, within 3 months (REV-70).
 function bookedLook() {
   if (!modOn('trips')) return [];
