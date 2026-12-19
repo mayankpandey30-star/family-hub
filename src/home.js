@@ -141,6 +141,80 @@ export function findClashes(ctx, days = 7) {
   return out.filter((c) => !ctx.done.has(c.key));
 }
 
+/* ---------- childcare gaps: days without school when every grown-up is out (REV-70) ----------
+   On a day the children aren't at school (a weekend, a holiday or an INSET day), the times when every
+   grown-up at home has something on are the times nobody is with the children. Anything that reads as
+   childcare (grandparents, a holiday club, a childminder…) covers it. */
+const CARE = /grand(ma|pa|mother|father|parents?|ad)|granny|\bnan(a|na)?\b|\bgran\b|grampa|childmind|nanny|babysit|holiday club|\bcamp\b|play ?date|sleepover|nursery|childcare|au pair|club\b/i;
+const fmtHM = (m) => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+export function findCareGaps(ctx, days = 14) {
+  const grown = ctx.members.filter((m) => !isKid(m)), kids = ctx.members.filter(isKid);
+  if (!grown.length || !kids.length) return [];
+  const out = [], n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  for (let i = 0; i <= days; i++) {
+    const d = addDays(d0, i), k = ymd(d), wd = d.getDay();
+    const noSchool = wd === 0 || wd === 6 || (ctx.hasTerms && ctx.breakOn(d));
+    if (!noSchool) continue;
+    const away = ctx.awayOn ? ctx.awayOn(k) : new Set(), home = kids.filter((m) => !away.has(m.id));
+    if (!home.length) continue;
+    const evs = ctx.eventsOn(d).filter((e) => !e.type || e.type === 'vault');
+    // Who's around to look after them: grown-ups who aren't away. If they're all away, it's someone else's job.
+    const carers = grown.filter((g) => !away.has(g.id)); if (!carers.length) continue;
+    const busy = (g) => evs.filter((e) => e.time && ctx.whoArr(e).includes(g.id) && !ctx.whoArr(e).some((id) => home.some((m) => m.id === id))).map((e) => [mins(e.time), mins(e.end) || mins(e.time) + 60]);
+    // Times every carer is busy, from 8 am to 8 pm.
+    let gap = [[8 * 60, 20 * 60]];
+    for (const g of carers) {
+      const b = busy(g), next = [];
+      for (const [a, z] of gap) for (const [x, y] of b) { const s = Math.max(a, x), e = Math.min(z, y); if (e - s >= 30) next.push([s, e]); }
+      gap = next;
+    }
+    if (!gap.length) continue;
+    const s = Math.min(...gap.map((x) => x[0])), e = Math.max(...gap.map((x) => x[1]));
+    const covered = evs.some((x) => CARE.test(x.title || '') && (!x.time || (mins(x.time) < e && (mins(x.end) || mins(x.time) + 60) > s)));
+    if (covered) continue;
+    if (i === 0 && e <= n.getHours() * 60 + n.getMinutes()) continue;
+    // A grandparent or childminder on a day nearby is the obvious person to ask.
+    let near = null;
+    for (let j = -3; j <= 3 && !near; j++) { if (!j) continue; const x = ctx.eventsOn(addDays(d, j)).find((y) => CARE.test(y.title || '') && /grand|granny|\bnan|gran\b|childmind|nanny/i.test(y.title || '')); if (x) near = { e: x, d: ymd(addDays(d, j)) }; }
+    out.push({ key: 'home:care:' + k + ':' + fmtHM(s), date: k, from: fmtHM(s), to: fmtHM(e), kids: home, why: carers.map((g) => ({ g, e: evs.find((x) => x.time && ctx.whoArr(x).includes(g.id) && mins(x.time) < e && (mins(x.end) || mins(x.time) + 60) > s) })), holiday: wd > 0 && wd < 6, near });
+  }
+  return out.filter((c) => !ctx.done.has(c.key));
+}
+
+/* ---------- who takes them: a child's one-off plan with no grown-up on it (REV-70) ---------- */
+export function findLifts(ctx, days = 7) {
+  const grown = ctx.members.filter((m) => !isKid(m)), kids = new Set(ctx.members.filter(isKid).map((m) => m.id));
+  if (!grown.length || !kids.size) return [];
+  const out = [], n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  for (let i = 0; i <= days; i++) {
+    const d = addDays(d0, i), k = ymd(d), evs = ctx.eventsOn(d).filter((e) => !e.type && e.time);
+    const away = ctx.awayOn ? ctx.awayOn(k) : new Set();
+    for (const e of evs) {
+      const who = ctx.whoArr(e);
+      if (!who.length || !who.every((id) => kids.has(id)) || (e.repeat && e.repeat !== 'none') || e.src === 'g') continue;
+      // In school hours on a school day they're at school, so it's a school event, not a lift.
+      if (d.getDay() > 0 && d.getDay() < 6 && ctx.hasTerms && !ctx.breakOn(d) && mins(e.time) >= 8 * 60 && mins(e.time) < 15 * 60 + 30) continue;
+      if (i === 0 && mins(e.time) < n.getHours() * 60 + n.getMinutes()) continue;
+      const st = mins(e.time), z = mins(e.end) || st + 60;
+      const free = grown.filter((g) => !away.has(g.id) && !evs.some((x) => x !== e && ctx.whoArr(x).includes(g.id) && mins(x.time) < z + 30 && (mins(x.end) || mins(x.time) + 60) > st - 30));
+      if (!free.length) continue; // nobody free is a clash, which findClashes already raises
+      out.push({ key: 'home:lift:' + e.id + ':' + k, e, date: k, kids: who.map(ctx.mem).filter(Boolean), free });
+    }
+  }
+  return out.filter((c) => !ctx.done.has(c.key));
+}
+
+/* ---------- passport rules by country ---------- */
+// Schengen area: the passport must run out at least 3 months after the day you leave
+// (https://www.gov.uk/foreign-travel-advice/poland/entry-requirements). Other countries vary, so they get
+// the general check instead. Country codes are from the map search (packing.js findPlace).
+const SCHENGEN = new Set('AT BE BG CH CZ DE DK EE ES FI FR GR HR HU IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(' '));
+const addMonths = (k, n) => { const d = parse(k); const x = new Date(d.getFullYear(), d.getMonth() + n, d.getDate()); return ymd(x); };
+export function passportRule(place, leave) {
+  if (!place?.cc || !SCHENGEN.has(place.cc.toUpperCase())) return null;
+  return { country: place.country || place.name, need: addMonths(leave, 3), text: 'it to last 3 months after you leave' };
+}
+
 /* ---------- further ahead ---------- */
 export function lookAhead(ctx) {
   const out = [], n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()), td = ymd(d0), end = ymd(addDays(d0, 60));
@@ -168,15 +242,19 @@ export function lookAhead(ctx) {
     const t = ctx.tripOn(st.next);
     out.push({ key: 'home:v:' + v.id + ':' + st.next, when: ctx.fmtShort(st.next), sort: st.next, title: ctx.vName(v) + (ctx.isCelebration(v) ? '' : t ? ' while you’re away' : ''), sub: ctx.vDetail(v, st) + (t && !ctx.isCelebration(v) ? '. That’s during the ' + t.title + ' trip.' : ''), href: ctx.isCelebration(v) ? '#family' : '#house' });
   }
-  // Passports that run out soon after a trip: many countries want 3 to 6 months left.
-  // Only for trips abroad: a UK break doesn't need a passport (tripAbroad is null when it can't tell).
+  // Passports for trips abroad (REV-70). Where the rule for the country is known, it's checked exactly:
+  // the Schengen countries want 3 months left after the day you leave. Elsewhere, anything under 6 months
+  // after the trip is flagged to check. A UK break gets nothing (tripAbroad is null when it can't tell).
   for (const t of ctx.trips().filter((x) => ctx.tripEnd(x) >= td && (!ctx.tripAbroad || ctx.tripAbroad(x) === true))) {
-    const who = ctx.whoArr(t);
+    const who = ctx.whoArr(t), pl = ctx.tripPlace ? ctx.tripPlace(t).place : null, rule = passportRule(pl, ctx.tripEnd(t));
     for (const { v, st } of ctx.vaultAhead(true)) {
       if (v.cat !== 'passport' || !st.next) continue;
       if (who.length && ctx.whoArr(v).length && !ctx.whoArr(v).some((id) => who.includes(id))) continue;
-      if (st.next < ymd(addDays(parse(ctx.tripEnd(t)), 183)))
-        out.push({ key: 'home:pp:' + v.id + ':' + t.id, when: ctx.fmtShort(t.date), sort: t.date, title: 'Check ' + ctx.vName(v) + ' for ' + t.title, sub: 'It runs out ' + ctx.fmtShort(st.next) + '. Some countries want 3 to 6 months left on a passport.', href: '#house' });
+      const base = { key: 'home:pp:' + v.id + ':' + t.id, vid: v.id, when: ctx.fmtShort(t.date), sort: t.date, href: '#house' };
+      if (st.next < t.date) out.push({ ...base, bad: true, title: ctx.vName(v) + ' runs out before the ' + t.title + ' trip', sub: 'It runs out ' + ctx.fmtShort(st.next) + '. Renew it now: allow 3 weeks, or about a week with Fast Track.', todo: 'Renew ' + ctx.vName(v) });
+      else if (rule && st.next < rule.need) out.push({ ...base, bad: true, title: ctx.vName(v) + ' won’t be valid for ' + rule.country, sub: 'It runs out ' + ctx.fmtShort(st.next) + '. ' + rule.country + ' needs ' + rule.text + ' (' + ctx.fmtShort(ctx.tripEnd(t)) + '), so until at least ' + ctx.fmtShort(rule.need) + '. Renew it now: allow 3 weeks, or about a week with Fast Track.', todo: 'Renew ' + ctx.vName(v) });
+      else if (!rule && st.next < ymd(addDays(parse(ctx.tripEnd(t)), 183)))
+        out.push({ ...base, title: 'Check ' + ctx.vName(v) + ' for ' + t.title, sub: 'It runs out ' + ctx.fmtShort(st.next) + '. Many countries want 6 months left on a passport, so check ' + (pl?.country || 'the country') + '’s rules.' });
     }
   }
   return out.filter((x) => !ctx.done.has(x.key)).sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, 6);
@@ -186,6 +264,14 @@ export function lookAhead(ctx) {
 // A plain version, always available, built from the same facts Claude gets.
 export function plainBrief(f) {
   const s = [];
+  if (f.eve && f.tomorrow && !f.family.length) {
+    const t = f.tomorrow.evs;
+    s.push(t.length ? 'Tomorrow: ' + list(t.slice(0, 3).map((e) => e.title + (e.time ? ' at ' + e.time : ''))) + (t.length > 3 ? ' and ' + (t.length - 3) + ' more' : '') + '.' : 'Nothing in the diary tomorrow.');
+    if (f.tomorrow.dayType) s.push(f.tomorrow.dayType);
+    if (f.needs) s.push(f.needs === 1 ? 'One thing needs you.' : f.needs + ' things need you.');
+    if (f.trip) s.push(f.trip + '.');
+    return s.join(' ');
+  }
   if (f.dayType) s.push(f.dayType);
   const n = f.mine.length, fam = f.family.length;
   if (n) s.push((f.me ? 'You have ' : 'There ' + (n === 1 ? 'is ' : 'are ')) + n + (n === 1 ? ' thing' : ' things') + (f.started ? ' still' : '') + ' on today' + (f.mine[0].time ? ', ' + (n === 1 ? 'at ' : 'starting at ') + f.mine[0].time : '') + '.');
