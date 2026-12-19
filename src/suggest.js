@@ -29,6 +29,11 @@ export const RULES = [
     make: (e) => [{ kind: 'todos', text: 'Card and present for ' + short(e.title), days: 7, list: 'Errands' }],
   },
   {
+    // A child's party (not a birthday party, which the rule above covers): the same card-and-present job.
+    id: 'party', re: /\bparty\b/i, routine: false,
+    make: (e) => [{ kind: 'todos', text: 'Card and present for ' + short(e.title), days: 4, list: 'Errands' }],
+  },
+  {
     id: 'gift', re: /\bwedding\b|\bchristening\b|\bbaptism\b|\bbaby shower\b|\banniversary\b|\bengagement party\b|\bhouse ?warming\b|\bbar mitzvah\b|\bbat mitzvah\b/i, routine: true,
     make: (e) => [{ kind: 'todos', text: 'Card and gift for ' + short(e.title), days: 7, list: 'Errands' }],
   },
