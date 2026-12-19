@@ -92,5 +92,7 @@ revoke execute on function public.join_household(text) from public, anon;
 grant execute on function public.create_household(text, jsonb) to authenticated;
 grant execute on function public.join_household(text) to authenticated;
 
--- Live updates: when one person changes something, everyone else's screen updates.
-alter publication supabase_realtime add table public.items, public.households;
+-- Live updates: when one person changes something, everyone else in that family sees it.
+-- Run supabase/live_updates.sql next. It sends changes to a private channel per family.
+-- (Don't add items or households to the supabase_realtime publication: Supabase can't
+-- permission-check deletes there, so every family would hear about every delete.)

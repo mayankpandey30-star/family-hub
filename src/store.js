@@ -3,6 +3,7 @@
 //   member who signs in, and updates live on every device.
 // - Without it: saved in this browser only ("try it out" mode), like the original artifact.
 import { createClient } from '@supabase/supabase-js';
+import { watchFamily } from './live.js';
 
 const URL = import.meta.env.VITE_SUPABASE_URL;
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -91,11 +92,7 @@ export async function deleteItem(hid, id) {
 }
 
 // Calls onChange whenever anyone in the family changes something. The caller reloads.
+// Only this family's members can hear it (see src/live.js and supabase/live_updates.sql).
 export function watchHousehold(hid, onChange) {
-  const ch = sb.channel('family-' + hid)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: 'household_id=eq.' + hid }, onChange)
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'items' }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'households', filter: 'id=eq.' + hid }, onChange)
-    .subscribe();
-  return () => sb.removeChannel(ch);
+  return watchFamily(sb, hid, onChange);
 }
