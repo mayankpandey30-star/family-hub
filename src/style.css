@@ -699,3 +699,6 @@ details.fold>summary{cursor:pointer;font-weight:600;min-height:44px;display:flex
 .hlook .it .btn.lt{order:3;margin:4px 0 0 calc(5.2em + 12px)}
 .hlook .it:has(.brk) .x{order:1}
 .hplan .pl{flex:1}
+/* modules still to come: greyed-out tabs */
+#tabs a.soon,#moreSheet a.soon{opacity:.45}
+#moreSheet a.soon .meta{margin-left:6px}

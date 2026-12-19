@@ -26,6 +26,9 @@ export const NAV = [
   { id: 'trips', label: 'Trips', mod: 'trips', views: ['trips'] },
   { id: 'school', label: 'School', mod: 'school', views: ['school'] },
   { id: 'house', label: 'House', mod: 'house', views: ['house'] },
+  // Planned modules show as greyed-out tabs with a "coming soon" page, so the family can see what's on the way.
+  { id: 'health', label: 'Health', mod: 'health', soon: true, views: ['health'] },
+  { id: 'money', label: 'Money', mod: 'money', soon: true, views: ['money'] },
   { id: 'family', label: 'Family', views: ['family'] },
 ];
 export const PLANNER_VIEWS = [['today', 'Diary'], ['week', 'Week'], ['todos', 'To-dos'], ['projects', 'Projects'], ['board', 'Board view']];
@@ -43,12 +46,14 @@ export function enabledSet(saved) {
   const s = saved && typeof saved === 'object' ? saved : {};
   return new Set(MODULES.filter((m) => !m.soon && (m.always || s[m.id] !== false)).map((m) => m.id));
 }
-export const tabOn = (view, on) => { const n = navOf(view); return !!n && (!n.mod || on.has(n.mod)); };
+export const tabOn = (view, on) => { const n = navOf(view); return !!n && (!n.mod || n.soon || on.has(n.mod)); };
+// The tabs to show: Home, Family, the modules that are on, and the greyed-out ones still to come.
+export const navsOn = (on) => NAV.filter((n) => !n.mod || n.soon || on.has(n.mod));
 // A birthday or anniversary belongs to Family, so Add anything can always add one.
 export const kindOn = (kind, on) => { const m = MODULES.find((x) => (x.kinds || []).includes(kind)); return !m || on.has(m.id); };
 // The phone's bottom bar: Home, Planner and the first two other modules that are on, then More.
 export function phoneTabs(on) {
-  const navs = NAV.filter((n) => !n.mod || on.has(n.mod));
-  const bar = navs.filter((n) => n.id === 'home' || n.id === 'planner').concat(navs.filter((n) => n.mod && n.id !== 'planner').slice(0, 2));
+  const navs = navsOn(on);
+  const bar = navs.filter((n) => n.id === 'home' || n.id === 'planner').concat(navs.filter((n) => n.mod && !n.soon && n.id !== 'planner').slice(0, 2));
   return { bar: bar.map((n) => n.id), more: navs.filter((n) => !bar.includes(n)).map((n) => n.id) };
 }
