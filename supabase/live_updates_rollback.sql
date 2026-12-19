@@ -5,6 +5,7 @@ drop trigger if exists tell_family on public.households;
 drop function if exists public.tell_family();
 drop policy if exists "family members hear their family" on realtime.messages;
 drop function if exists public.can_hear_family_topic();
+alter table public.households drop column if exists live_key;
 do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'items') then
     alter publication supabase_realtime add table public.items;

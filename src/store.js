@@ -54,7 +54,7 @@ export async function myHousehold() {
   const { data, error } = await sb.from('household_users').select('household_id').limit(1);
   if (error) throw error;
   if (!data.length) return null;
-  const h = await sb.from('households').select('id,name,members,invite_code').eq('id', data[0].household_id).single();
+  const h = await sb.from('households').select('id,name,members,invite_code,live_key').eq('id', data[0].household_id).single();
   if (h.error) throw h.error;
   return h.data;
 }
@@ -67,6 +67,26 @@ export async function joinHousehold(code) {
   const { data, error } = await sb.rpc('join_household', { p_code: code });
   if (error) throw error;
   return data;
+}
+// Who is signed in to the family, and changing who can get in (supabase/membership.sql).
+export async function familyLogins(hid) {
+  const { data, error } = await sb.rpc('family_logins', { p_household: hid });
+  if (error) throw error;
+  return data || [];
+}
+export async function rotateInviteCode(hid) {
+  const { data, error } = await sb.rpc('rotate_invite_code', { p_household: hid });
+  if (error) throw error;
+  return data;
+}
+export async function removeMember(hid, userId) {
+  const { data, error } = await sb.rpc('remove_member', { p_household: hid, p_user: userId });
+  if (error) throw error;
+  return data; // the family's new invite code
+}
+export async function leaveHousehold(hid) {
+  const { error } = await sb.rpc('leave_household', { p_household: hid });
+  if (error) throw error;
 }
 export async function saveHouseholdMembers(hid, members) {
   const { error } = await sb.from('households').update({ members }).eq('id', hid);
@@ -93,6 +113,6 @@ export async function deleteItem(hid, id) {
 
 // Calls onChange whenever anyone in the family changes something. The caller reloads.
 // Only this family's members can hear it (see src/live.js and supabase/live_updates.sql).
-export function watchHousehold(hid, onChange) {
-  return watchFamily(sb, hid, onChange);
+export function watchHousehold(hh, onChange) {
+  return watchFamily(sb, hh, onChange);
 }

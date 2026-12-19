@@ -31,7 +31,8 @@ Google in step 5.
    **copy** button, paste it into the Supabase query box, and press **Run**. It should say
    "Success. No rows returned".
    Then do the same with [`supabase/live_updates.sql`](supabase/live_updates.sql), which keeps
-   live updates private to each family.
+   live updates private to each family, and then [`supabase/membership.sql`](supabase/membership.sql),
+   which lets the family change its invite code, remove someone, or leave (on the Family tab).
 5. Open **Project Settings** (the cog), then **API Keys** (or **Data API**). Keep this tab open: you'll
    copy two things from it in step 2:
    - the **Project URL** (looks like `https://abcd1234.supabase.co`)
@@ -225,6 +226,6 @@ changes, never cross from one family to another. Never point it at the real proj
 
 ```bash
 npx supabase init && npx supabase start          # needs Docker
-# apply every file in supabase/ with psql (schema.sql first, then live_updates.sql, then the rest)
+# apply every file in supabase/ with psql (schema.sql, live_updates.sql, membership.sql, then the rest)
 SUPABASE_URL=http://127.0.0.1:54321 SUPABASE_ANON_KEY=... SUPABASE_SERVICE_ROLE_KEY=... npm run test:isolation
 ```

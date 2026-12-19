@@ -100,7 +100,7 @@ async function openHousehold(hh) {
   startGoogle();
   setTimeout(() => { if (!G.configured() || S.g.state !== 'ok') askClaudeForSuggestions(); }, 8000);
   stopWatching();
-  unwatchHH = store.watchHousehold(hh.id, scheduleReload);
+  unwatchHH = store.watchHousehold(hh, scheduleReload);
   pollT = setInterval(scheduleReload, 120000); // safety net if the live connection drops
 }
 function stopWatching() { if (unwatchHH) { try { unwatchHH(); } catch (e) {} unwatchHH = null; } clearInterval(pollT); }
@@ -109,7 +109,13 @@ async function reloadShared() {
   if (S.mode !== 'db' || !S.hh) return;
   try {
     const hh = await store.myHousehold();
-    if (hh) { S.hh = hh; if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x })); }
+    if (!hh || hh.id !== S.hh.id) { leftFamily('You’re no longer in ' + (S.hh.name || 'that family') + '.'); return; }
+    if (hh.live_key !== S.hh.live_key) { // someone was removed or left: move to the family's new live channel
+      if (unwatchHH) { try { unwatchHH(); } catch (e) {} }
+      unwatchHH = store.watchHousehold(hh, scheduleReload);
+    }
+    S.hh = hh; if (Array.isArray(hh.members) && hh.members.length) S.members = hh.members.map((x) => ({ ...x }));
+    S.logins = null; // who's signed in may have changed
     Object.assign(S, await store.loadItems(S.hh.id));
     migrateReminders(); banner(''); render();
   } catch (e) { banner('Can’t reach the family data right now. Showing what was last loaded.'); }
@@ -1237,7 +1243,54 @@ function plannerNav() {
 }
 function accountSettings() {
   if (S.mode !== 'db') return '<div class="sechead" style="margin-top:32px"><h2>Sharing</h2></div><p class="note">Changes are saved in this browser only right now. Follow SETUP.md to turn on family logins so everyone shares the same calendar and lists.</p>';
-  return '<div class="sechead" style="margin-top:32px"><h2>Invite your family</h2></div><div class="panel"><p class="note">Send everyone the link to this app. They create an account, choose “Joining your family?” and type this code:</p><p class="code">' + esc(S.hh.invite_code) + '</p><p class="note">Signed in as ' + esc(S.user?.email) + ' · ' + esc(S.hh.name) + '. <button class="linkish" data-signout="1">Sign out</button></p></div>';
+  const c = S.memAsk || {}, busy = S.memBusy ? ' disabled' : '';
+  const codeBox = c.kind === 'code'
+    ? '<div class="memask" role="group" aria-label="Change the invite code"><p>Make a new code? The old one stops working straight away. Anyone already signed in stays in.</p><div class="acts"><button class="btn small" data-memgo="code"' + busy + '>Make a new code</button><button class="btn small ghost" data-memno="1">Cancel</button></div></div>'
+    : '<div class="acts"><button class="btn small ghost" data-memask="code">Change code</button></div>';
+  if (!S.logins && !S.loginsErr) loadLogins();
+  const rows = S.loginsErr
+    ? '<p class="note" role="alert">Couldn’t load who’s signed in: ' + esc(S.loginsErr) + ' <button class="linkish" data-memreload="1">Try again</button></p>'
+    : !S.logins ? '<p class="note">Loading who’s signed in…</p>'
+    : '<ul class="memlist">' + S.logins.map((l) => {
+        const asking = c.user === l.user_id;
+        const ask = !asking ? '' : c.kind === 'leave'
+          ? '<div class="memask" role="group" aria-label="Leave this family"><p>Leave ' + esc(S.hh.name) + '? You’ll stop seeing its diary, lists and live updates on every device, and the invite code will change. To come back, someone will need to send you the new code.</p><div class="acts"><button class="btn small danger" data-memgo="leave"' + busy + '>Leave family</button><button class="btn small ghost" data-memno="1">Cancel</button></div></div>'
+          : '<div class="memask" role="group" aria-label="Remove ' + esc(l.email) + '"><p>Remove ' + esc(l.email) + '? They lose access to the family’s diary, lists and live updates straight away, and the invite code changes so they can’t rejoin with the old one. Things they added stay for everyone.</p><div class="acts"><button class="btn small danger" data-memgo="remove"' + busy + '>Remove</button><button class="btn small ghost" data-memno="1">Cancel</button></div></div>';
+        const btn = asking ? '' : l.is_me
+          ? (S.logins.length > 1 ? '<button class="linkish" data-memask="leave" data-memuser="' + esc(l.user_id) + '">Leave this family</button>' : '')
+          : '<button class="linkish" data-memask="remove" data-memuser="' + esc(l.user_id) + '" aria-label="Remove ' + esc(l.email) + '">Remove</button>';
+        return '<li><div class="memrow"><span><b>' + esc(l.email) + '</b>' + (l.is_me ? ' <span class="meta">(you)</span>' : '') + '<br><span class="meta">Joined ' + esc(new Date(l.joined_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })) + '</span></span>' + btn + '</div>' + ask + '</li>';
+      }).join('') + '</ul>' + (S.logins.length === 1 ? '<p class="note">You’re the only one signed in. Share the code above to add someone.</p>' : '');
+  return '<div class="sechead" style="margin-top:32px"><h2>Invite your family</h2></div><div class="panel"><p class="note">Send everyone the link to this app. They create an account, choose “Joining your family?” and type this code:</p><p class="code">' + esc(S.hh.invite_code) + '</p>' + codeBox + '</div>' +
+    '<div class="sechead" style="margin-top:24px"><h2>Who can sign in</h2></div><div class="panel"><p class="note">These logins can see and change everything in ' + esc(S.hh.name) + '.</p>' + rows + '<p class="note">Signed in as ' + esc(S.user?.email) + '. <button class="linkish" data-signout="1">Sign out</button></p></div>';
+}
+async function loadLogins() {
+  if (S.loginsLoading || S.mode !== 'db' || !S.hh) return;
+  S.loginsLoading = true;
+  try { S.logins = await store.familyLogins(S.hh.id); S.loginsErr = ''; } catch (e) { S.loginsErr = errText(e); }
+  S.loginsLoading = false; render();
+}
+async function memberAction(kind) {
+  const c = S.memAsk || {}; if (S.memBusy) return;
+  S.memBusy = true; render();
+  try {
+    if (kind === 'code') { S.hh.invite_code = await store.rotateInviteCode(S.hh.id); toast('New invite code made. The old one no longer works.'); }
+    if (kind === 'remove') {
+      const who = (S.logins || []).find((l) => l.user_id === c.user)?.email || 'They';
+      S.hh.invite_code = await store.removeMember(S.hh.id, c.user);
+      toast(who + ' has been removed, and the invite code has changed.');
+    }
+    if (kind === 'leave') { await store.leaveHousehold(S.hh.id); S.memBusy = false; S.memAsk = null; leftFamily('You’ve left the family.'); return; }
+    S.memAsk = null; S.logins = null;
+  } catch (e) { toast('That didn’t work: ' + errText(e)); }
+  S.memBusy = false; render();
+}
+// This login is no longer in the family (they left, or someone removed them): stop showing its data.
+function leftFamily(msg) {
+  stopWatching();
+  S.hh = null; S.logins = null; S.memAsk = null;
+  Object.assign(S, { events: [], todos: [], reminders: [] });
+  S.mode = 'setup'; render(); toast(msg);
 }
 // Server mode: the Google accounts this login can see. Family accounts show for everyone signed in to
 // the family; "only you" accounts show just for this login, on any device.
@@ -1947,7 +2000,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-looktodo],[data-lift],[data-schooltodo],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow],[data-whereedit],[data-wherehome]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-looktodo],[data-lift],[data-schooltodo],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow],[data-whereedit],[data-wherehome],[data-memask],[data-memno],[data-memgo],[data-memreload]'); if (!t) return;
   if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
   if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
   if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
@@ -1965,6 +2018,10 @@ document.addEventListener('click', (e) => {
   if (t.dataset.notown) { const r = homeSet(); const { town, ...rest } = r; put('events', { ...rest, id: HOMESET_ID, type: 'homeset', title: 'Home settings' }); toast('Weather turned off'); return; }
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
+  if (t.dataset.memask) { S.memAsk = { kind: t.dataset.memask, user: t.dataset.memuser || '' }; render(); document.querySelector('[data-memgo]')?.focus(); return; }
+  if (t.dataset.memno) { S.memAsk = null; render(); return; }
+  if (t.dataset.memgo) { memberAction(t.dataset.memgo); return; }
+  if (t.dataset.memreload) { S.loginsErr = ''; S.logins = null; render(); return; }
   if (t.dataset.gev) { const ge = gIndex[+t.dataset.gev]; if (ge) openGDlg(ge); return; }
   if (t.dataset.gconnect) { connectGoogle(t.dataset.gconnect === 'family'); return; }
   if (t.dataset.gretry) { S.g = { state: 'loading' }; render(); refreshGoogle(); return; }
