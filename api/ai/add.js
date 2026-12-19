@@ -8,12 +8,13 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getUser, HttpError } from '../google/_lib.js';
 import { familyOf, takeAiRead } from './_usage.js';
 import { calendarText, todayFrom } from './_dates.js';
+import { cleanWhere, whereText } from './_where.js';
 
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 const MAX_TEXT = 20000, MAX_FILES = 4, MAX_FILE_B64 = 3_000_000, MAX_TOTAL_B64 = 4_000_000, MAX_ITEMS = 25;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-export const KINDS = ['event', 'todo', 'grocery', 'reminder', 'trip', 'booking', 'recipe', 'meal', 'school_holiday', 'vault'];
+export const KINDS = ['event', 'todo', 'grocery', 'reminder', 'trip', 'booking', 'recipe', 'meal', 'school_holiday', 'vault', 'away'];
 // The Vault's kinds of key date. Keep in step with VCATS in src/vault.js.
 export const VAULT_TYPES = ['birthday', 'anniversary', 'passport', 'licence', 'visa', 'ghic', 'mot', 'carins', 'cartax', 'carservice', 'breakdown', 'homeins', 'boiler', 'tvlicence', 'contract', 'dentist', 'optician', 'vaccination', 'school', 'other'];
 const str = (description) => ({ type: 'string', description });
@@ -62,6 +63,7 @@ Kinds of item:
 - recipe: a recipe to keep, with its ingredients.
 - meal: a breakfast, lunch, dinner or snacks planned for a particular day. Set meal_slot.
 - school_holiday: a day or days with no school (half term, INSET days, bank holidays from a school letter). Title is its name.
+- away: someone in the family is (or will be) staying somewhere away from home, such as "I'm in Melbourne until the 5th" or "Ania and the kids are in Poland till 3 January". Title is the place as said (city, town or country), date is when it starts (empty if now), end_date when they're back (empty if not said), who the people. Only for where someone is staying, not for a trip being booked (that is a trip) and not for a day out.
 - vault: a key date to keep track of: a birthday or anniversary, when a passport, driving licence, visa or GHIC card runs out, the car's MOT, insurance, tax, service or breakdown cover, home insurance, boiler service, TV licence, a contract or subscription renewing, a dentist check-up or eye test that is due, a vaccination, or a school application deadline. Set vault_type. date is the birthday, expiry, renewal or due date. For a birthday, title is the person's name (and who their id if they are in the family); if the year of birth isn't known use 1900 as the year. For a car, title is the car (make or nickname). Use vault for these rather than an event or todo.
 - Never copy passport, driving licence, policy, account or card numbers into any field. Names and dates are enough.
 
@@ -87,6 +89,7 @@ function cleanContext(c = {}) {
     today: todayFrom(c.today),
     members: arr(c.members, 12).map((m) => ({ id: clip(m.id, 40), name: clip(m.name, 60), role: clip(m.role, 40) })).filter((m) => m.id),
     trips: arr(c.trips, 20).map((t) => ({ id: clip(t.id, 60), title: clip(t.title, 80), date: clip(t.date, 10), until: clip(t.until, 10) })).filter((t) => t.id),
+    where: cleanWhere(c.where),
     lists: arr(c.lists, 20).map((l) => clip(l, 40)).filter(Boolean),
     recipes: arr(c.recipes, 150).map((r) => ({ id: clip(r.id, 60), title: clip(r.title, 80) })).filter((r) => r.id),
   };
@@ -114,6 +117,7 @@ export function cleanItems(items, ctx) {
     if (it.end_date && it.date && it.end_date < it.date) it.end_date = '';
     if (it.kind === 'booking' && !it.trip_id) { it.kind = 'trip'; }
     if (['event', 'meal', 'school_holiday', 'trip', 'vault'].includes(it.kind) && !it.date) continue;
+    if (it.kind === 'away' && !it.who.length) continue; // it has to be someone
     if (it.kind === 'vault') { // names and dates only: drop anything that looks like a document, policy or card number
       if (!it.vault_type) it.vault_type = 'other';
       const strip = (v) => v.replace(/\b(?=[A-Z0-9 -]*\d)[A-Z0-9][A-Z0-9 -]{6,}[A-Z0-9]\b/gi, (m) => (m.replace(/[^0-9]/g, '').length >= 6 ? '' : m)).replace(/\s{2,}/g, ' ').replace(/^[\s,;:.-]+/, '').trim();
@@ -131,7 +135,7 @@ function contextText(ctx) {
     'Family members: ' + (ctx.members.map((m) => m.name + (m.role ? ' (' + m.role + ')' : '') + ' id=' + m.id).join('; ') || 'not given') + '\n' +
     'To-do lists: ' + (ctx.lists.join(', ') || 'Home') + '\n' +
     'Existing trips: ' + (ctx.trips.map((t) => t.title + ' ' + t.date + ' to ' + (t.until || t.date) + ' id=' + t.id).join('; ') || 'none') + '\n' +
-    'Recipes: ' + (ctx.recipes.map((r) => r.title + ' id=' + r.id).join('; ') || 'none') + '\n</family>';
+    'Recipes: ' + (ctx.recipes.map((r) => r.title + ' id=' + r.id).join('; ') || 'none') + '\n</family>' + (ctx.where.length ? '\n\n' + whereText(ctx.where) : '');
 }
 
 export default async function handler(req, res) {

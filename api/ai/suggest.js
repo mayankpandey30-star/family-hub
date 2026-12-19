@@ -10,6 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getUser, HttpError } from '../google/_lib.js';
 import { familyOf, takeAiRead } from './_usage.js';
 import { calendarText, dateWithDay, todayFrom } from './_dates.js';
+import { cleanWhere, whereText } from './_where.js';
 
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 const MAX_EVENTS = 25;
@@ -75,7 +76,8 @@ async function readEmails(b, user) {
 
   const client = new Anthropic({ apiKey: KEY });
   const clean = (s) => s.replace(/</g, '‹');
-  const body = '<calendar>\n' + calendarText(today) + '\n</calendar>\n\n' + (trips.length ? 'Upcoming trips:\n' + trips.map((t) => '- id ' + t.id + ': ' + clean(t.title) + ', ' + t.date + (t.until && t.until !== t.date ? ' to ' + t.until : '')).join('\n') + '\n\n' : '') +
+  const where = whereText(cleanWhere(b.where));
+  const body = '<calendar>\n' + calendarText(today) + '\n</calendar>\n\n' + (where ? where + '\n\n' : '') + (trips.length ? 'Upcoming trips:\n' + trips.map((t) => '- id ' + t.id + ': ' + clean(t.title) + ', ' + t.date + (t.until && t.until !== t.date ? ' to ' + t.until : '')).join('\n') + '\n\n' : '') +
     emails.map((e) => '<email id="' + e.id.replace(/"/g, '') + '" sent="' + dateWithDay(e.date) + '">\nFrom: ' + clean(e.from) + '\nSubject: ' + clean(e.subject) + '\n\n' + clean(e.text) + '\n</email>').join('\n\n');
   const msg = await client.beta.messages.create({
     model: 'claude-opus-5-5',
@@ -114,7 +116,8 @@ export default async function handler(req, res) {
     await takeAiRead(await familyOf(user)); // counts toward the family's monthly AI reads
 
     const client = new Anthropic({ apiKey: KEY });
-    const body = '<calendar>\n' + calendarText(today) + '\n</calendar>\n\n' + events.map((e) => '<event key="' + e.key.replace(/"/g, '') + '" date="' + dateWithDay(e.date) + '"' + (e.time ? ' time="' + e.time + '"' : '') + '>' + e.title.replace(/</g, '‹') + (e.notes ? ' (' + e.notes.replace(/</g, '‹') + ')' : '') + '</event>').join('\n');
+    const where = whereText(cleanWhere(req.body?.where));
+    const body = '<calendar>\n' + calendarText(today) + '\n</calendar>\n\n' + (where ? where + '\n\n' : '') + events.map((e) => '<event key="' + e.key.replace(/"/g, '') + '" date="' + dateWithDay(e.date) + '"' + (e.time ? ' time="' + e.time + '"' : '') + '>' + e.title.replace(/</g, '‹') + (e.notes ? ' (' + e.notes.replace(/</g, '‹') + ')' : '') + '</event>').join('\n');
     const msg = await client.beta.messages.create({
       model: 'claude-opus-5-5',
       max_tokens: 8000,

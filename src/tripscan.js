@@ -115,7 +115,7 @@ export function bookingsFromData(items) {
       const no = (clean(one(f.airline)?.iataCode) + clean(f.flightNumber)).replace(/\s+/g, '').toUpperCase();
       const start = dateOf(f.departureTime); if (!start) continue;
       const from = cityOf(f.departureAirport), to = cityOf(f.arrivalAirport);
-      b = { kind: 'flight', start, end: dateOf(f.arrivalTime) || start, from, to, no, ref,
+      b = { kind: 'flight', start, end: dateOf(f.arrivalTime) || start, arr: timeOf(f.arrivalTime), from, to, no, ref,
         line: 'Flight' + (no ? ' ' + no : '') + ', ' + (placeName(f.departureAirport) || from) + ' to ' + (placeName(f.arrivalAirport) || to) + ', ' + dayLabel(start) + (timeOf(f.departureTime) ? ' ' + timeOf(f.departureTime) : '') };
     } else if (t === 'TrainReservation' || t === 'BusReservation' || t === 'BoatReservation') {
       const kind = t === 'TrainReservation' ? 'train' : t === 'BusReservation' ? 'bus' : 'boat';
@@ -199,7 +199,7 @@ export function bookingsFromCalendar(events, calName, calId) {
     if ((m = title.match(/^(flight|train|bus|coach|ferry) to (.+?)(?:\s*\(([^)]+)\))?$/i))) {
       const kind = { flight: 'flight', train: 'train', bus: 'bus', coach: 'bus', ferry: 'boat' }[m[1].toLowerCase()];
       const no = (m[3] || '').replace(/\s+/g, '').toUpperCase();
-      b = { kind, start, end, from: departureOf(e), to: clean(m[2]), no: kind === 'flight' ? no : norm(no), line: title + ', ' + dayLabel(start) + (st.dateTime ? ' ' + timeOf(st.dateTime) : '') };
+      b = { kind, start, end, arr: en.dateTime ? timeOf(en.dateTime) : '', from: departureOf(e), to: clean(m[2]), no: kind === 'flight' ? no : norm(no), line: title + ', ' + dayLabel(start) + (st.dateTime ? ' ' + timeOf(st.dateTime) : '') };
     } else if ((m = title.match(/^(?:hotel )?stay at (.+)$/i))) {
       b = { kind: 'hotel', start, end: en.date ? en.date : end, place: cityFromAddress(loc) || '', name: clean(m[1]), line: 'Stay at ' + clean(m[1]) + ', ' + dayLabel(start) + ' to ' + dayLabel(en.date || end) };
     } else if (/^(car rental|rental car|car hire|car pick-?up)\b/i.test(title)) {
@@ -357,7 +357,7 @@ export function bookingsFromAI(list) {
   for (const r of list || []) {
     const kind = r.kind; const start = r.start, end = r.end || r.start;
     const no = kind === 'flight' ? clean(r.number).replace(/\s+/g, '').toUpperCase() : norm(r.number);
-    const b = { kind, start, end, from: clean(r.from), to: clean(r.to), place: clean(r.place), name: clean(r.name), no, ref: clean(r.ref), email: r.email,
+    const b = { kind, start, end, arr: /^\d{2}:\d{2}$/.test(clean(r.arrive_time)) ? clean(r.arrive_time) : '', from: clean(r.from), to: clean(r.to), place: clean(r.place), name: clean(r.name), no, ref: clean(r.ref), email: r.email,
       at: start + 'T' + (/^\d{2}:\d{2}$/.test(clean(r.time)) ? clean(r.time) : STAY.has(kind) ? '23:00' : '00:00'), travellers: names(r.travellers) };
     const at = r.time ? ' ' + clean(r.time) : '';
     if (TRAVEL.has(kind)) b.line = { flight: 'Flight', train: 'Train', bus: 'Coach', boat: 'Ferry' }[kind] + (no && kind === 'flight' ? ' ' + no : '') + ', ' + (b.name || (b.from + ' to ' + b.to)) + ', ' + dayLabel(start) + at;

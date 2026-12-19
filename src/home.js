@@ -28,7 +28,7 @@ export async function findTown(name) {
   const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&format=json&language=en&name=' + encodeURIComponent(name));
   if (!r.ok) throw new Error('Couldn’t look that town up just now.');
   const j = await r.json();
-  return (j.results || []).map((x) => ({ name: x.name, lat: Math.round(x.latitude * 100) / 100, lon: Math.round(x.longitude * 100) / 100, place: [x.name, x.admin1, x.country].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', '), cc: x.country_code || '' }));
+  return (j.results || []).map((x) => ({ name: x.name, lat: Math.round(x.latitude * 100) / 100, lon: Math.round(x.longitude * 100) / 100, place: [x.name, x.admin1, x.country].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', '), cc: x.country_code || '', tz: x.timezone || '' }));
 }
 // Rounded to about a kilometre, so the forecast is for the area, not the house.
 export async function loadWeather(town) {
@@ -41,9 +41,14 @@ export async function loadWeather(town) {
   const r = await fetch('https://api.open-meteo.com/v1/forecast?' + q);
   if (!r.ok) throw new Error('weather ' + r.status);
   const j = await r.json();
-  const out = { at: Date.now(), day: ymd(new Date()), current: j.current || {}, hourly: j.hourly || {}, daily: j.daily || {} };
+  const out = { at: Date.now(), day: ymd(new Date()), off: typeof j.utc_offset_seconds === 'number' ? j.utc_offset_seconds : null, current: j.current || {}, hourly: j.hourly || {}, daily: j.daily || {} };
   try { localStorage.setItem(key, JSON.stringify(out)); } catch (e) {}
   return out;
+}
+// The day and hour where the forecast is (it may be another time zone from the phone's).
+function nowAt(wx, plusDays = 0) {
+  if (wx && typeof wx.off === 'number') { const d = new Date(Date.now() + wx.off * 1000 + plusDays * 864e5); return { day: d.toISOString().slice(0, 10), h: d.getUTCHours(), date: parse(d.toISOString().slice(0, 10)) }; }
+  const d = addDays(new Date(new Date().setHours(0, 0, 0, 0)), plusDays); return { day: ymd(d), h: new Date().getHours(), date: d };
 }
 // Today's hours as plain objects: { h, t, feel, rain, code, wind, uv }.
 function hoursOn(wx, day) {
@@ -58,7 +63,7 @@ const deg = (c) => (c == null ? '' : Math.round(useF() ? c * 9 / 5 + 32 : c) + '
 
 // The day in a line or two: now, high and low, and when rain is likely.
 export function weatherSummary(wx, fmtT) {
-  const day = ymd(new Date()), hrs = hoursOn(wx, day), nowH = new Date().getHours();
+  const { day, h: nowH } = nowAt(wx), hrs = hoursOn(wx, day);
   const cur = wx.current || {}, d = wx.daily || {};
   const [, label, icon] = wmo(cur.weather_code ?? hrs.find((x) => x.h === nowH)?.code ?? 0);
   const ahead = hrs.filter((x) => x.h >= nowH && x.h <= 21);
@@ -102,15 +107,17 @@ function tipFor(m, hrs, evs, kid, schoolDay) {
   return bits.length ? cap(bits[0]) + (bits.length > 1 ? ', ' + list(bits.slice(1)) : '') + '.' : '';
 }
 // In the evening it looks at tomorrow instead, so it's ready for the morning rush.
-export const wearDay = () => (new Date().getHours() >= 18 ? 1 : 0);
-export function wearTips(wx, ctx) {
-  const off = wearDay(), d = addDays(new Date(new Date().setHours(0, 0, 0, 0)), off), day = ymd(d), hrs = hoursOn(wx, day), nowH = new Date().getHours();
+export const wearDay = (wx) => ((wx ? nowAt(wx).h : new Date().getHours()) >= 18 ? 1 : 0);
+// only: a set of member ids to give tips for (people away, with the weather where they are). Without it,
+// everyone at home.
+export function wearTips(wx, ctx, only) {
+  const off = wearDay(wx), { day, date: d } = nowAt(wx, off), hrs = hoursOn(wx, day), nowH = nowAt(wx).h;
   const later = off ? hrs.filter((x) => x.h >= 7 && x.h <= 19) : hrs.filter((x) => x.h >= Math.min(nowH, 17));
   if (!later.length) return [];
   const schoolDay = d.getDay() > 0 && d.getDay() < 6 && !ctx.breakOn(d) && ctx.hasTerms;
   const evs = ctx.eventsOn(d);
   const away = ctx.awayOn ? ctx.awayOn(day) : new Set(); // nobody needs a coat tip for home while they're in Poland
-  const rows = ctx.members.filter((m) => !away.has(m.id)).map((m) => {
+  const rows = ctx.members.filter((m) => (only ? only.has(m.id) : !away.has(m.id))).map((m) => {
     const mine = evs.filter((e) => ctx.whoArr(e).includes(m.id) && !e.type);
     return { m, text: tipFor(m, later, mine, isKid(m), schoolDay) };
   }).filter((r) => r.text);
