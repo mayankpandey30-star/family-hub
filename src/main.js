@@ -11,6 +11,7 @@ import * as GR from './groceries.js';
 import * as M from './modules.js';
 import * as P from './projects.js';
 import * as J from './journeys.js';
+import * as W from './where.js';
 
 // No family's names live in the code. Try-it-out mode starts with one person; a new family starts with
 // the person who set it up, and everyone else is added on the Family tab.
@@ -517,7 +518,7 @@ function vFamily() {
   return '<div class="sechead"><h2>Your family</h2></div><p class="note">Add everyone in the family, change the names and pick a colour for each person, then press Save. A role such as Mum, Dad, Son or Daughter helps the briefing and what-to-wear tips. Kids don’t need their own login to appear here.</p><form id="famForm"><div class="fam">' +
     S.members.map((m, i) => '<div class="panel"><div style="display:flex;align-items:center;gap:10px"><span class="av" style="background:' + esc(m.color) + '">' + ini(m.name) + '</span><h3>Person ' + (i + 1) + '</h3>' + (S.members.length > 1 ? '<button type="button" class="linkish famdel" data-famdel="' + esc(m.id) + '">Remove</button>' : '') + '</div><label for="n' + i + '">Name</label><input id="n' + i + '" name="n' + i + '" value="' + esc(m.name) + '" required><div class="row2"><div><label for="r' + i + '">Role</label><input id="r' + i + '" name="r' + i + '" value="' + esc(m.role || '') + '"></div><div><label for="c' + i + '">Colour</label><input type="color" id="c' + i + '" name="c' + i + '" value="' + esc(m.color) + '"></div></div></div>').join('') +
     '</div><div class="acts" style="justify-content:flex-start"><button class="btn">Save family</button><button type="button" class="btn ghost" data-famadd="1">+ Add person</button></div></form>' +
-    celebrationsSettings() + modulesSettings() + accountSettings() + homeTownSettings() + calSettings() + deviceSettings();
+    whereSettings() + celebrationsSettings() + modulesSettings() + accountSettings() + homeTownSettings() + calSettings() + deviceSettings();
 }
 /* week starts on Monday */
 const mondayOf = (d) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
@@ -784,7 +785,7 @@ async function askClaudeForSuggestions() {
   put('events', { ...r0, id: SUG_ID, type: 'suggester', title: 'Suggestions', asking: Date.now() });
   try {
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ events, today: ymd(new Date()) }) });
+    const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ events, today: ymd(new Date()), where: whereLines() }) });
     if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the built-in rules carry on
     const j = await res.json().catch(() => ({}));
     if (!j.enabled) { S.sgAi = false; return; }
@@ -816,7 +817,7 @@ async function scanMailJobs() {
     const td = ymd(new Date()), up = (modOn('trips') ? trips() : []).filter((t) => tripEnd(t) >= td).map((t) => ({ id: t.id, title: t.title, date: t.date, until: tripEnd(t) }));
     for (let i = 0; i < mail.length; i += 15) {
       const part = mail.slice(i, i + 15);
-      const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
+      const res = await fetch('/api/ai/suggest', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ today: td, trips: up, where: whereLines(), emails: part.map((m) => ({ id: m.id, subject: m.subject, from: m.from, date: m.at ? ymd(new Date(m.at)) : '', text: (TS.htmlToText(m.html) || m.text).slice(0, 4000) })) }) });
       if (!res.ok) { stopped = true; break; } // out of AI reads this month, or Claude unavailable: try again later
       const j = await res.json().catch(() => ({}));
       if (!j.enabled) { S.sgAi = false; stopped = true; break; }
@@ -884,7 +885,7 @@ S.tf = { at: 0, busy: false, err: '', ai: null };
 if (!store.sb) S.tf.ai = false; // Claude reading needs the app's own server (signed-in mode)
 const norm1 = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]+/g, '');
 const hash = (str) => { let h = 5381; for (const ch of String(str)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); };
-const BOOKING_FIELDS = ['key', 'kind', 'start', 'end', 'at', 'from', 'to', 'place', 'name', 'no', 'ref', 'line', 'travellers', 'who', 'src', 'url'];
+const BOOKING_FIELDS = ['key', 'kind', 'start', 'end', 'arr', 'at', 'from', 'to', 'place', 'name', 'no', 'ref', 'line', 'travellers', 'who', 'src', 'url'];
 const slim = (b) => Object.fromEntries(BOOKING_FIELDS.filter((k) => b[k] !== undefined && b[k] !== '' && !(Array.isArray(b[k]) && !b[k].length)).map((k) => [k, b[k]]));
 async function aiRead(emails) {
   const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return null;
@@ -1202,7 +1203,7 @@ document.addEventListener('visibilitychange', applyWake);
 // Each grown-up's briefing for the day is kept in another (type homebrief), so it's written once a day per
 // person, whichever device they open. Which family member a login is: members[].login holds the login's id.
 const HOMESET_ID = 'home-settings', BRIEF_ID = 'home-brief';
-const BRIEF_V = 3; // raise to have today's briefings written again after a change to the facts or the prompt
+const BRIEF_V = 4; // raise to have today's briefings written again after a change to the facts or the prompt
 const homeSet = () => S.events.find((e) => e.id === HOMESET_ID) || {};
 const briefRec = () => S.events.find((e) => e.id === BRIEF_ID) || {};
 S.wx = { state: 'idle', key: '', data: null };
@@ -1217,6 +1218,7 @@ function setMe(id) {
   try { localStorage.setItem('fh-me', id); } catch (e) {} render();
 }
 function ensureWeather() {
+  ensureHomeTz();
   const t = homeSet().town; if (!t || !t.lat) { S.wx = { state: 'idle', key: '', data: null }; return; }
   const key = t.lat + ',' + t.lon;
   if (S.wx.key === key && (S.wx.state === 'loading' || (S.wx.state === 'ok' && Date.now() - S.wx.data.at < 3600000 && S.wx.data.day === ymd(new Date())) || (S.wx.state === 'err' && Date.now() - S.wx.at < 600000))) return;
@@ -1228,7 +1230,7 @@ async function saveTown(name) {
   try { found = await H.findTown(name); } catch (e) { toast('Couldn’t look that town up just now. Try again in a minute.'); return; }
   if (!found.length) { toast('Couldn’t find “' + name + '”. Try the nearest town or city.'); return; }
   const t = found[0];
-  put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', town: { name: t.name, place: t.place, lat: t.lat, lon: t.lon } });
+  put('events', { ...homeSet(), id: HOMESET_ID, type: 'homeset', title: 'Home settings', town: { name: t.name, place: t.place, lat: t.lat, lon: t.lon, cc: t.cc || '', tz: t.tz || '' } });
   toast('Weather for ' + t.place);
 }
 const homeCtx = () => ({
@@ -1238,9 +1240,59 @@ const homeCtx = () => ({
   usesMeals: modOn('meals') && S.events.some((e) => e.type === 'meal' || e.type === 'recipe'),
   vaultAhead: () => vaultVisible().map((v) => ({ v, st: V.vaultStatus(v, todayStart()) })), vName, vDetail, isCelebration: V.isCelebration,
   fmtShort: (s) => fmtDL(s), done: new Set(sugRec().done || []),
-  // Who is away on a trip that day (after the day they leave). A trip with nobody named is the whole family.
-  awayOn: (k) => new Set(trips().filter((t) => t.date < k && k <= tripEnd(t)).flatMap((t) => (whoArr(t).length ? whoArr(t) : S.members.map((m) => m.id)))),
+  // Who is away from home that day: somewhere set on the Family tab, or on a trip (after the day they
+  // leave). A trip with nobody named is the whole family. See where.js.
+  awayOn: (k) => W.awayOn(whereCtx(), k),
 });
+/* ---------- where everyone is (see where.js) ---------- */
+// Trip places come from the trip's name, worked out once and kept with the packing weather.
+function whereCtx() {
+  return { home: homeSet().town || null, where: homeSet().where || {}, trips: trips(), tripEnd, whoArr, members: S.members,
+    tripPlace: (t) => { if (!S.pk[t.id] || S.pk[t.id].state !== 'loading') ensurePackWx(t); return S.pk[t.id]?.place || null; } };
+}
+// What every AI read is told about where the family is.
+const whereLines = () => W.aiLines(whereCtx(), ymd(new Date()), { meId: meMember()?.id || '' });
+// Older home towns were saved without a time zone: look it up once and keep it.
+let homeTzAsked = false;
+function ensureHomeTz() {
+  const t = homeSet().town; if (!t || !t.lat || t.tz || homeTzAsked || S.mode !== 'db') return;
+  homeTzAsked = true;
+  H.findTown(t.name).then((list) => {
+    const x = list.find((y) => Math.abs(y.lat - t.lat) < 0.3 && Math.abs(y.lon - t.lon) < 0.3); if (!x || !x.tz) return;
+    const r = homeSet(); if (r.town && !r.town.tz) put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', town: { ...r.town, tz: x.tz, cc: r.town.cc || x.cc } });
+  }, () => {});
+}
+async function saveWhere(id, name, from, until) {
+  const m = mem(id); if (!m) return;
+  let p = null;
+  try { p = await W.findPlace(name); } catch (e) { toast('Couldn’t look that place up just now. Try again in a minute.'); return; }
+  if (!p) { toast('Couldn’t find “' + name + '”. Try the nearest town or city, or the country.'); return; }
+  const td = ymd(new Date()), r = homeSet(), was = r.where || {};
+  const e = { name: p.name, place: p.place, lat: p.lat, lon: p.lon, cc: p.cc, tz: p.tz, from: from && from > td ? from : '', until: until && until >= (from || td) ? until : '' };
+  put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: { ...W.tidy(was, td), [id]: e } });
+  S.whereEdit = '';
+  toast(m.name + ': ' + W.label({ away: true, ...e }, fmtDL), () => { const x = homeSet(); put('events', { ...x, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: was }); });
+}
+function clearWhere(id) {
+  const r = homeSet(), was = r.where || {}, next = { ...W.tidy(was, ymd(new Date())) }; delete next[id];
+  put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: next });
+  S.whereEdit = '';
+  toast((mem(id)?.name || 'They') + ' is back at home', () => { const x = homeSet(); put('events', { ...x, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: was }); });
+}
+S.whereEdit = '';
+function whereSettings() {
+  const wc = whereCtx(), td = ymd(new Date()), h = homeSet().town;
+  const row = (m) => {
+    const w = W.whereOn(wc, m, td), set = (homeSet().where || {})[m.id], edit = S.whereEdit === m.id;
+    const later = set && set.from && set.from > td ? ' · From ' + fmtDL(set.from) + ': ' + W.label({ away: true, ...set }, fmtDL).replace(/^In/, 'in') : '';
+    const lt = w.away && w.tz && w.tz !== h?.tz ? W.localTime(w.tz) : '';
+    return '<li class="wrow"><span class="hdots">' + face(m) + '</span><div class="wtxt"><b>' + esc(m.name) + '</b><span class="note">' + esc(W.label(w, fmtDL) + (w.src === 'trip' ? ' (' + w.trip.title + ' trip)' : '') + (lt ? ' · ' + lt.replace(/^\w+ /, '') + ' there' : '') + later) + '</span></div>' +
+      '<div class="ma">' + (set ? '<button class="linkish" data-wherehome="' + esc(m.id) + '">Back home</button>' : '') + '<button class="btn small ghost" data-whereedit="' + esc(m.id) + '">' + (edit ? 'Cancel' : 'Change') + '</button></div>' +
+      (edit ? '<form class="add whereForm" data-wid="' + esc(m.id) + '"><input name="place" placeholder="Where? Town, city or country" required aria-label="Where ' + esc(m.name) + ' is" value="' + esc(set ? set.name : '') + '"><label class="wdl">From<input type="date" name="from" aria-label="From (optional)" value="' + esc(set?.from || '') + '"></label><label class="wdl">Until<input type="date" name="until" aria-label="Until (optional)" value="' + esc(set?.until || (w.src === 'trip' ? w.until : '')) + '"></label><button class="btn">Save</button></form>' : '') + '</li>';
+  };
+  return '<div class="sechead" style="margin-top:32px" id="where"><h2>Where everyone is</h2></div><div class="panel"><p class="note">The assistant uses this to give jobs to whoever is at home, to say times in the place each person is, and for the weather. Trips fill it in by themselves. Change it when someone is away without a trip, or tell Add anything (“I’m in Melbourne until the 5th”). It never uses your phone’s location.' + (h ? '' : ' Add your home town below so it knows where home is.') + '</p><ul class="wlist">' + S.members.map(row).join('') + '</ul></div>';
+}
+
 const WXI = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   cloud: '<path d="M7 18a4 4 0 1 1 .8-7.9A5.5 5.5 0 0 1 18.5 12 3 3 0 0 1 18 18z"/>',
@@ -1249,13 +1301,32 @@ const WXI = {
 };
 const svgI = (p, sz) => '<svg width="' + (sz || 20) + '" height="' + (sz || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
 const townFormHTML = (ph) => '<form class="add townForm"><input name="town" placeholder="' + esc(ph || 'Your town or city') + '" required aria-label="Home town" autocomplete="address-level2"><button class="btn">Save</button></form>';
+// The weather where each away group is (same free service, only the place's rough map position is sent).
+S.wxAway = {};
+function awayWeather() {
+  const td = ymd(new Date());
+  return W.groups(whereCtx(), td).filter((g) => g.w.away && g.w.lat != null).map((g) => {
+    const key = g.w.lat + ',' + g.w.lon, cur = S.wxAway[key];
+    if (!cur || (cur.state === 'ok' && Date.now() - cur.data.at > 3600000) || (cur.state === 'err' && Date.now() - cur.at > 600000)) {
+      S.wxAway[key] = { state: 'loading', data: cur?.data || null };
+      H.loadWeather({ lat: g.w.lat, lon: g.w.lon }).then((data) => { S.wxAway[key] = { state: 'ok', data }; if (S.view === 'home') render(); }, () => { S.wxAway[key] = { state: 'err', at: Date.now(), data: null }; });
+    }
+    const wx = S.wxAway[key].data;
+    return { ...g, wx, sum: wx ? H.weatherSummary(wx, fmtT) : null, tips: wx ? H.wearTips(wx, homeCtx(), new Set(g.ms.map((m) => m.id))) : [] };
+  });
+}
+function awayWxHTML(list) {
+  const rows = list.filter((a) => a.sum);
+  if (!rows.length) return '';
+  return '<div class="hwear hwaway"><span class="wlab">Where everyone else is</span><ul>' + rows.map((a) => '<li><span class="hdots">' + a.ms.map(face).join('') + '</span><span><b>' + esc(H.list(a.ms.map((m) => m.name))) + ' in ' + esc(a.w.name) + ':</b> ' + esc([a.sum.now + ' ' + a.sum.label.toLowerCase(), a.sum.high && 'high ' + a.sum.high, a.sum.rain].filter(Boolean).join(', ')) + '.' + (a.tips.length ? ' ' + esc(a.tips.map((r) => r.text).join(' ')) : '') + '</span></li>').join('') + '</ul></div>';
+}
 function wxHTML() {
   const t = homeSet().town;
   if (!t) return '<section class="sec panel hwx"><div class="sechead"><h2>Weather and what to wear</h2></div><p class="note">Add your home town and each morning the app suggests what everyone should wear, from the forecast and their plans.</p><a class="btn small ghost" href="#family" data-totown="1" style="text-decoration:none;display:inline-flex;align-items:center;margin-top:10px">Add your town in Family</a></section>';
   if (!S.wx.data) return '<section class="sec panel hwx"><p class="note">' + (S.wx.state === 'err' ? 'Couldn’t get the weather for ' + esc(t.name) + ' just now.' : 'Getting the forecast for ' + esc(t.name) + '…') + '</p></section>';
-  const w = H.weatherSummary(S.wx.data, fmtT), tips = H.wearTips(S.wx.data, homeCtx());
+  const w = H.weatherSummary(S.wx.data, fmtT), tips = H.wearTips(S.wx.data, homeCtx()), aw = awayWeather();
   return '<section class="sec panel hwx wx-' + esc(w.icon || 'cloud') + '"><div class="hwxtop"><span class="hwxi">' + svgI(WXI[w.icon] || WXI.cloud, 36) + '</span><div><p class="hwxnow">' + esc(w.now) + ' <span>' + esc(w.label) + '</span></p><p class="note">' + esc([w.rain, w.high && 'high ' + w.high, w.low && 'low ' + w.low].filter(Boolean).join(' · ')) + ' · ' + esc(t.name) + '</p></div></div>' +
-    (tips.length ? '<div class="hwear"><span class="wlab">What to wear' + (H.wearDay() ? ' tomorrow' : '') + '</span><ul>' + tips.map((r) => '<li><span class="hdots">' + r.ms.map(face).join('') + '</span><span><b>' + esc(r.ms.map((m) => m.name).join(' and ')) + ':</b> ' + esc(r.text) + '</span></li>').join('') + '</ul></div>' : '') + '</section>';
+    (tips.length ? '<div class="hwear"><span class="wlab">What to wear' + (H.wearDay(S.wx.data) ? ' tomorrow' : '') + (aw.length ? ' at home' : '') + '</span><ul>' + tips.map((r) => '<li><span class="hdots">' + r.ms.map(face).join('') + '</span><span><b>' + esc(r.ms.map((m) => m.name).join(' and ')) + ':</b> ' + esc(r.text) + '</span></li>').join('') + '</ul></div>' : '') + awayWxHTML(aw) + '</section>';
 }
 function clashCard(c) {
   const e = c.e, me = meMember(), local = e.src !== 'g';
@@ -1295,14 +1366,17 @@ function tripHTML() {
 // plans[flight key] = {how, by, ev (diary event id), todo (to-do id), at}. "It's sorted" uses the suggestions' done keys.
 const JRN_ID = 'journeys';
 const jRec = () => S.events.find((e) => e.id === JRN_ID) || {};
-let hfMemo = { at: 0, v: [] };
-function homeFlights() {
+let hfMemo = { at: 0, v: { out: [], back: [] } };
+function allFlights() {
   if (Date.now() - hfMemo.at < 1000) return hfMemo.v; // asked for several times in one render
   const d0 = todayStart(), today = eventsOn(d0).map((e) => ({ ...e, who: whoArr(e) }));
   const finder = finderRec()?.bookings || [];
-  hfMemo = { at: Date.now(), v: J.homeFlights({ bookings: finder, diary: today.concat(diaryOcc()), trips: trips(), home: homeSet().town || null, today: new Date() }) };
+  const wc = whereCtx();
+  hfMemo = { at: Date.now(), v: J.flightsHome({ bookings: finder, diary: today.concat(diaryOcc()), trips: trips(), home: homeSet().town || null, today: new Date(), awayOn: (k) => W.awayOn(wc, k) }) };
   return hfMemo.v;
 }
+// Flights from near home, and flights landing near home (the way back).
+const homeFlights = () => allFlights().out, backFlights = () => allFlights().back;
 // "you", or names: "Ania, Eli and Avi", "you and Eli". Nobody named means the whole family.
 function travellers(f, me) {
   const ms = f.who.map(mem).filter(Boolean); if (!ms.length) return { ms: S.members, words: 'everyone', you: !!me };
@@ -1310,6 +1384,7 @@ function travellers(f, me) {
   return { ms, you, words: H.list(you ? ['you', ...names] : names) };
 }
 function journeyAdvice(f, me) {
+  if (f.back) return backAdvice(f, me);
   const tr = travellers(f, me), going = new Set(tr.ms.map((m) => m.id));
   // Who can't drive: anyone already away by then, or flying out earlier the same day.
   const away = new Set([...homeCtx().awayOn(f.date), ...homeFlights().filter((g) => g.date === f.date && g.time < f.time).flatMap((g) => (g.who.length ? g.who : S.members.map((m) => m.id)))]);
@@ -1317,15 +1392,43 @@ function journeyAdvice(f, me) {
   const t = tripById(f.tripId), nights = t ? Math.round((parse(tripEnd(t)) - parse(f.date)) / 864e5) : null;
   return { tr, home, rec: J.recommend(f, { going: tr.ms, home, nights, isKid: H.isKid }) };
 }
+// The way home: grown-ups who are at home that day (not on the flight, not away) can collect.
+function backAdvice(f, me) {
+  const tr = travellers(f, me), going = new Set(tr.ms.map((m) => m.id)), away = homeCtx().awayOn(f.date);
+  const home = S.members.filter((m) => !H.isKid(m) && !going.has(m.id) && !away.has(m.id)).sort((a, b) => (me && b.id === me.id) - (me && a.id === me.id));
+  // They drove to the airport and parked on the way out of this trip: the car is waiting.
+  const parked = !!f.tripId && Object.values(jPlans()).some((p) => p.how === 'drive' && p.trip === f.tripId);
+  return { tr, home, rec: J.recommendBack(f, { going: tr.ms, home, isKid: H.isKid, parked }) };
+}
 const jKey = (f) => 'home:jrny:' + f.key;
 // A plan counts while its diary entry is still there: delete the entry and the question comes back.
 const jPlans = () => Object.fromEntries(Object.entries(jRec().plans || {}).filter(([, p]) => S.events.some((e) => e.id === p.ev)));
 function journeysToPlan(maxDays) {
   const now = new Date(), done = new Set(sugRec().done || []), plans = jPlans();
-  return homeFlights().filter((f) => !plans[f.key] && !done.has(jKey(f)) && !J.departed(f.leave || f, now) && Math.round((parse(f.date) - todayStart()) / 864e5) <= maxDays);
+  const open = (f) => !plans[f.key] && !done.has(jKey(f)) && Math.round((parse(f.date) - todayStart()) / 864e5) <= maxDays;
+  return homeFlights().filter((f) => open(f) && !J.departed(f.leave || f, now))
+    .concat(backFlights().filter((f) => open(f) && !J.departed({ date: f.depDate, time: f.depTime }, now)))
+    .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 }
 const howLabel = (how, by) => (how === 'lift' ? (mem(by)?.name || 'Someone') + ' drives them' : J.HOW[how].label);
+const backLabel = (how, by) => (how === 'lift' ? (mem(by)?.name || 'Someone') + ' collects them' : J.BACK[how].label);
+const recWords = (f, rec, me) => (f.back ? (rec.how === 'lift' ? (me && rec.by === me.id ? 'you collect them' : backLabel('lift', rec.by)) : J.BACK[rec.how].label.toLowerCase())
+  : rec.how === 'lift' ? (me && rec.by === me.id ? 'you drive them' : howLabel('lift', rec.by)) : J.HOW[rec.how].label.toLowerCase());
+const landsWords = (f) => (f.time ? 'lands at ' + fmtT(f.time) + (f.date !== f.depDate ? ' on ' + fmtD(f.date) : '') : 'leaves at ' + fmtT(f.depTime) + (f.from ? ' from ' + f.from : ''));
+function backCard(f) {
+  const me = meMember(), { tr, home, rec } = backAdvice(f, me), when = f.date === ymd(new Date()) ? 'Today' : f.date === ymd(addDays(new Date(), 1)) ? 'Tomorrow' : fmtD(f.date);
+  const btn = (how, by, label) => '<button class="btn small' + (rec.how === how && (how !== 'lift' || rec.by === by) ? '' : ' ghost') + '" data-jhow="' + esc(f.key) + '" data-how="' + how + '"' + (by ? ' data-by="' + esc(by) + '"' : '') + '>' + esc(label) + '</button>';
+  const opts = [...home.map((m) => btn('lift', m.id, (me && m.id === me.id ? 'I’ll' : m.name) + ' collect' + (me && m.id === me.id ? '' : 's'))), btn('taxi', '', 'Taxi'), btn('train', '', 'Train or coach'), btn('parked', '', 'Car is there')];
+  const timing = 'Flight ' + (f.no || '') + ' ' + landsWords(f) + '.' + (f.travel ? ' Home is about ' + J.dur(f.travel) + ' by car from ' + J.airportName(f) + '.' : '');
+  const H0 = homeSet().town;
+  return '<section class="sec panel hclash hjrny"><p class="hsrc">' + svgI('<path d="M2 16l20-6-20-6 3 6-3 6z"/><path d="M5 10h8"/>', 15) + 'Getting home from the airport · ' + esc(when) + '</p>' +
+    '<h3>How ' + (tr.you && tr.words === 'you' ? 'are you' : 'are ' + esc(tr.words)) + ' getting home from ' + esc(J.airportName(f)) + '?</h3>' +
+    '<p class="note">' + esc(timing) + ' <a href="' + esc(J.mapsHomeLink(f, H0, 'driving')) + '" target="_blank" rel="noopener">Driving route</a> · <a href="' + esc(J.mapsHomeLink(f, H0, 'transit')) + '" target="_blank" rel="noopener">Public transport</a></p>' +
+    '<p class="hrec"><b>Suggested: ' + esc(recWords(f, rec, me)) + '.</b> ' + esc(rec.why) + '</p>' +
+    '<div class="acts">' + opts.join('') + '<button class="btn small ghost" data-sugno="' + esc(jKey(f)) + '">It’s sorted</button></div></section>';
+}
 function journeyCard(f) {
+  if (f.back) return backCard(f);
   const me = meMember(), { tr, home, rec } = journeyAdvice(f, me), when = f.date === ymd(new Date()) ? 'Today' : f.date === ymd(addDays(new Date(), 1)) ? 'Tomorrow' : fmtD(f.date);
   const btn = (how, by, label) => '<button class="btn small' + (rec.how === how && (how !== 'lift' || rec.by === by) ? '' : ' ghost') + '" data-jhow="' + esc(f.key) + '" data-how="' + how + '"' + (by ? ' data-by="' + esc(by) + '"' : '') + '>' + esc(label) + '</button>';
   const opts = [...home.map((m) => btn('lift', m.id, (me && m.id === me.id ? 'I’ll' : m.name) + ' drive' + (me && m.id === me.id ? '' : 's'))), btn('drive', '', 'Drive and park'), btn('taxi', '', 'Taxi'), btn('train', '', 'Train or coach')];
@@ -1338,7 +1441,23 @@ function journeyCard(f) {
     '<div class="acts">' + opts.join('') + '<button class="btn small ghost" data-sugno="' + esc(jKey(f)) + '">It’s sorted</button></div></section>';
 }
 // Choosing puts the journey in the diary (and a to-do to book parking, a taxi or tickets), all undoable.
+function planBack(f, how, by) {
+  const me = meMember(), tr = travellers(f, null), names = H.list(tr.ms.map((m) => m.name)), ap = J.airportName(f), key = f.key;
+  const ev = { id: uid(), jrny: key, title: how === 'lift' ? 'Collect ' + (tr.words === 'everyone' ? 'everyone' : names) + ' from ' + ap : 'Home from ' + ap + ' (' + J.backName(f) + ')', date: f.date, time: f.time || '',
+    end: f.time && f.travel ? (() => { const m = +f.time.slice(0, 2) * 60 + +f.time.slice(3, 5) + 45 + f.travel; return m < 1440 ? pad(Math.floor(m / 60)) + ':' + pad(m % 60) : ''; })() : '',
+    who: [...new Set([...(how === 'lift' && by ? [by] : []), ...f.who])], repeat: 'none', notes: backLabel(how, by) + '. ' + (f.no || 'The flight') + ' ' + landsWords(f) + '.' };
+  const h = J.BACK[how], due = h.todo ? (() => { const d = ymd(addDays(parse(f.date), -h.lead)), td = ymd(new Date()); return d < td ? td : d; })() : '';
+  const todo = h.todo ? { id: uid(), text: h.todo(f), list: f.tripId ? 'Trip' : 'Home', due, time: '', who: me && !H.isKid(me) ? [me.id] : [], done: false, created: Date.now(), ...(f.tripId ? { trip: f.tripId } : {}) } : null;
+  const r0 = jRec();
+  put('events', ev); if (todo) put('todos', todo);
+  put('events', { ...r0, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans: { ...(r0.plans || {}), [key]: { how, by: by || '', ev: ev.id, todo: todo ? todo.id : '', trip: f.tripId || '', at: Date.now() } } });
+  toast('In the diary: ' + ev.title + ', ' + fmtD(ev.date) + (ev.time ? ' ' + fmtT(ev.time) : '') + (todo ? '. To-do added: ' + todo.text : ''), () => {
+    del('events', ev.id, true); if (todo) del('todos', todo.id, true);
+    const r = jRec(), plans = { ...(r.plans || {}) }; delete plans[key]; put('events', { ...r, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans });
+  });
+}
 function planJourney(key, how, by) {
+  const home = backFlights().find((x) => x.key === key); if (home) { planBack(home, how, by); return; }
   const f = homeFlights().find((x) => x.key === key); if (!f) return;
   const me = meMember(), tr = travellers(f, null), names = H.list(tr.ms.map((m) => m.name)), ap = J.airportName(f);
   const start = f.leave || f.arrive, mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
@@ -1350,7 +1469,7 @@ function planJourney(key, how, by) {
   const todo = h.todo ? { id: uid(), text: h.todo(f), list: f.tripId ? 'Trip' : 'Home', due, time: '', who: me && !H.isKid(me) ? [me.id] : [], done: false, created: Date.now(), ...(f.tripId ? { trip: f.tripId } : {}) } : null;
   const r0 = jRec();
   put('events', ev); if (todo) put('todos', todo);
-  put('events', { ...r0, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans: { ...(r0.plans || {}), [key]: { how, by: by || '', ev: ev.id, todo: todo ? todo.id : '', at: Date.now() } } });
+  put('events', { ...r0, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans: { ...(r0.plans || {}), [key]: { how, by: by || '', ev: ev.id, todo: todo ? todo.id : '', trip: f.tripId || '', at: Date.now() } } });
   toast('In the diary: ' + ev.title + ', ' + fmtD(ev.date) + ' ' + fmtT(ev.time) + (todo ? '. To-do added: ' + todo.text : ''), () => {
     del('events', ev.id, true); if (todo) del('todos', todo.id, true);
     const r = jRec(), plans = { ...(r.plans || {}) }; delete plans[key]; put('events', { ...r, id: JRN_ID, type: 'journeys', title: 'Airport journeys', plans });
@@ -1369,7 +1488,17 @@ function journeyFacts(day, me) {
     const { rec } = journeyAdvice(f, me), by = rec.how === 'lift' ? (me && rec.by === me.id ? 'you drive them' : (mem(rec.by)?.name || 'someone at home') + ' drives them') : J.HOW[rec.how].label.toLowerCase();
     out.push('[' + day(f.date) + '] ' + base + '. NOT PLANNED YET: how ' + (tr.words === 'you' ? 'you get' : 'they get') + ' to the airport' + (f.leave ? ' (leave home by about ' + fmtT(f.leave.time) + ')' : '') + '. Suggestion: ' + by + '. ' + rec.why);
   }
-  return { lines: out.slice(0, 4), gone };
+  // Flights home: these land near home, so the job is getting from the airport to the house, not leaving home.
+  for (const f of backFlights()) {
+    if (J.departed({ date: f.date, time: f.time || '23:59' }, now)) continue;
+    const n = Math.round((parse(f.date) - todayStart()) / 864e5), p = plans[f.key], tr = travellers(f, me);
+    const base = 'Flight home ' + J.backName(f) + ' ' + landsWords(f) + ' at ' + J.airportName(f) + ' (travelling: ' + tr.words + '). This is the way back, not a departure from home';
+    if (p) { if (n <= 2) out.push('[' + day(f.date) + '] ' + base + '. Getting home from the airport: ' + backLabel(p.how, p.by).replace(/ them$/, '') + '.'); continue; }
+    if (n > NEEDS_DAYS) continue;
+    const { rec } = backAdvice(f, me);
+    out.push('[' + day(f.date) + '] ' + base + '. NOT PLANNED YET: how ' + (tr.words === 'you' ? 'you get' : 'they get') + ' home from ' + J.airportName(f) + (f.travel ? ' (about ' + J.dur(f.travel) + ' by car)' : '') + '. Suggestion: ' + recWords(f, rec, me) + '. ' + rec.why);
+  }
+  return { lines: out.slice(0, 5), gone };
 }
 const NEEDS_DAYS = J.NEEDS_YOU;
 // The facts the briefing is written from, plain and short. The same facts make the plain version.
@@ -1396,15 +1525,16 @@ function briefFacts(me, clashes, due, sugs, look, jCount = 0) {
   const jf = journeyFacts(day, me);
   // Flights are told through the journey facts (with who's really travelling), so diary copies are left out,
   // and so is anything about a flight that has already gone (like checking in for it).
-  const flightTimes = new Set(homeFlights().map((f) => f.date + ' ' + f.time));
+  const flightTimes = new Set(homeFlights().map((f) => f.date + ' ' + f.time).concat(backFlights().map((f) => f.depDate + ' ' + f.depTime)));
   const diary = (k, list) => list.filter((e) => !flightTimes.has(k + ' ' + e.time) && e.type !== 'trip').map((e) => '[' + day(k) + '] Diary: ' + (e.time ? fmtT(e.time) + (e.end ? ' to ' + fmtT(e.end) : '') : 'all day') + ', ' + e.title + ' (' + who(e) + ')');
   const goneRe = jf.gone.length ? new RegExp('\\b(' + jf.gone.map((n) => n.slice(0, 2) + '\\s?' + n.slice(2)).join('|') + ')\\b', 'i') : null;
   const away = homeCtx().awayOn(eve ? tm : td), awayNames = S.members.filter((m) => away.has(m.id)).map((m) => (me && m.id === me.id ? 'you' : m.name));
   const lines = [
     'Today is ' + DOW[d.getDay()] + ' ' + fmtDL(td, true) + '. Tomorrow is ' + DOW[parse(tm).getDay()] + ' ' + fmtDL(tm) + '. ' + (dayType || (we ? 'Weekend.' : '')),
-    awayNames.length ? '[' + day(eve ? tm : td) + '] Away on a trip: ' + H.list(awayNames) + '.' : '',
-    wx && !eve ? '[' + day(td) + '] Weather: ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
-    ...tips.map((r) => '[' + day(H.wearDay() ? tm : td) + '] What to wear: ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
+    awayNames.length ? '[' + day(eve ? tm : td) + '] Away from home: ' + H.list(awayNames) + '.' : '',
+    ...awayWeather().filter((a) => a.sum).map((a) => '[' + day(td) + '] Weather where ' + ((n) => H.list(n) + (n.length > 1 || n[0] === 'you' ? ' are' : ' is'))(a.ms.map((m) => (me && m.id === me.id ? 'you' : m.name))) + ' (' + a.w.name + '): ' + [a.sum.now + ' now, ' + a.sum.label.toLowerCase(), a.sum.rain, a.sum.high && 'high ' + a.sum.high].filter(Boolean).join(', ') + '.' + (a.tips.length ? ' What to wear: ' + a.tips.map((r) => r.text).join(' ') : '')),
+    wx && !eve ? '[' + day(td) + '] Weather at home' + (homeSet().town ? ' in ' + homeSet().town.name : '') + (me && away.has(me.id) ? ' (you are away, so only useful for the others)' : '') + ': ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
+    ...tips.map((r) => '[' + day(H.wearDay(S.wx.data) ? tm : td) + '] What to wear at home: ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
     ...jf.lines,
     ...diary(td, left),
     ...(eve ? diary(tm, eventsOn(addDays(d, 1))) : []),
@@ -1430,7 +1560,7 @@ async function maybeBrief(me, f) {
   put('events', { ...r0, id: BRIEF_ID, type: 'homebrief', title: 'Briefings', asking: { ...(r0.asking || {}), [me.id]: Date.now() } });
   try {
     const { data } = await store.sb.auth.getSession(); const tok = data.session?.access_token; if (!tok) return;
-    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), minute: new Date().getMinutes(), slot, facts: f.lines }) });
+    const res = await fetch('/api/ai/brief', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: me.name, today: td, hour: new Date().getHours(), minute: new Date().getMinutes(), slot, facts: f.lines, where: whereLines() }) });
     if (!res.ok) return; // out of AI reads this month, or Claude unavailable: the plain briefing stays
     const j = await res.json().catch(() => ({}));
     if (!j.enabled) { S.briefAi = false; return; }
@@ -1448,7 +1578,7 @@ function homeHTML() {
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
   const clashes = H.findClashes(ctx), jrny = journeysToPlan(J.PLAN_AHEAD), jSoon = jrny.filter((f) => Math.round((parse(f.date) - d) / 864e5) <= J.NEEDS_YOU);
-  const look = jrny.filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; })
+  const look = jrny.filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); if (f.back) return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting home from ' + J.airportName(f) + ' after ' + J.backName(f), sub: 'Suggested: ' + recWords(f, rec, me) + '. ' + rec.why }; return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; })
     .concat(H.lookAhead(ctx)).concat(projectLook()).sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, 6);
   const due = S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).sort(todoSort);
   const sugs = S.mode === 'loading' ? [] : suggestions().slice(0, 4);
@@ -1496,7 +1626,7 @@ function render() {
   for (const a of $('tabbar').querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.nav === navId ? 'page' : 'false');
   $('moreBtn').setAttribute('aria-current', $('moreSheet').querySelector('[data-nav="' + navId + '"]') ? 'page' : 'false');
   for (const a of $('tabs').querySelectorAll('a')) a.setAttribute('aria-current', a.dataset.nav === navId ? 'page' : 'false');
-  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addPTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm'); if (keep) return;
+  const ae = document.activeElement; const keep = ae && ae.closest && ae.closest('#addTodo,#addPTodo,#addGroc,#famForm,#mailForm,#addBreak,.addpack,.addtt,.townForm,.whereForm'); if (keep) return;
   gIndex = [];
   if (S.g.state === 'ok' && calRange && wantRange() !== calRange) loadCalEvents().then(render, gFail);
   $('view').innerHTML = (M.PLANNER_STRIP.includes(S.view) ? plannerNav() : '') + VIEWS[S.view]();
@@ -1638,7 +1768,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow],[data-whereedit],[data-wherehome]'); if (!t) return;
   if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
   if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
   if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
@@ -1651,6 +1781,8 @@ document.addEventListener('click', (e) => {
   if (t.dataset.hmine) { const ev = S.events.find((x) => x.id === t.dataset.hmine), me = meMember(); if (ev && me) { put('events', { ...ev, who: [...new Set([...whoArr(ev), me.id])] }); toast('You’re down for ' + ev.title, () => put('events', ev)); } return; }
   if (t.dataset.qa) { QA.open(false); return; }
   if (t.dataset.totown) { e.preventDefault(); location.hash = '#family'; setTimeout(() => { $('hometown')?.scrollIntoView({ block: 'start' }); $('view').querySelector('.townForm input')?.focus({ preventScroll: true }); }, 50); return; }
+  if (t.dataset.whereedit) { S.whereEdit = S.whereEdit === t.dataset.whereedit ? '' : t.dataset.whereedit; render(); if (S.whereEdit) $('view').querySelector('.whereForm input')?.focus(); return; }
+  if (t.dataset.wherehome) { clearWhere(t.dataset.wherehome); return; }
   if (t.dataset.notown) { const r = homeSet(); const { town, ...rest } = r; put('events', { ...rest, id: HOMESET_ID, type: 'homeset', title: 'Home settings' }); toast('Weather turned off'); return; }
   if (t.dataset.auth) { S.authView = t.dataset.auth; S.authErr = ''; S.authMsg = ''; render(); return; }
   if (t.dataset.signout) { store.signOut(); return; }
@@ -1761,6 +1893,7 @@ document.addEventListener('submit', (e) => {
   }
   if (f.classList.contains('addpack')) { const w = String(fd.get('who') || ''); put('todos', { id: uid(), trip: f.dataset.trip, text: String(fd.get('text') || '').trim(), list: 'Packing', who: w ? [w] : [], due: '', done: false, created: Date.now() }); const tid = f.dataset.trip; document.activeElement.blur(); render(); const nf = $('view').querySelector('.addpack[data-trip="' + tid + '"]'); if (nf) { nf.querySelector('[name=who]').value = w; nf.querySelector('[name=text]').focus(); } return; }
   if (f.id === 'addBreak') { const st = String(fd.get('start') || ''), en0 = String(fd.get('end') || ''); const en = en0 && en0 >= st ? en0 : st; saveBreaks([...(termsRec()?.breaks || []), { name: String(fd.get('name') || '').trim(), start: st, end: en }]); document.activeElement.blur(); render(); return; }
+  if (f.classList.contains('whereForm')) { const v = String(fd.get('place') || '').trim(); if (v) { document.activeElement.blur(); saveWhere(f.dataset.wid, v, String(fd.get('from') || ''), String(fd.get('until') || '')); } return; }
   if (f.classList.contains('townForm')) { const v = String(fd.get('town') || '').trim(); if (v) { document.activeElement.blur(); saveTown(v); } return; }
   if (f.id === 'mailForm') { const q = String(fd.get('q') || '').trim() || MAILQ_DEF; S.mailQ = q; try { localStorage.setItem('fh-mailq', q); } catch (x) {} document.activeElement.blur(); S.mail = { items: null, at: 0 }; refreshGoogle(); render(); }
   if (f.id === 'famForm') { saveMembers(S.members.map((m, i) => ({ ...m, id: m.id, name: String(fd.get('n' + i) || m.name).trim(), role: String(fd.get('r' + i) || '').trim(), color: String(fd.get('c' + i) || m.color) }))); document.activeElement.blur(); render(); }

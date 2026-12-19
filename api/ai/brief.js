@@ -10,6 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { getUser, HttpError } from '../google/_lib.js';
 import { familyOf, takeAiRead } from './_usage.js';
 import { sayDate, todayFrom } from './_dates.js';
+import { cleanWhere, whereText } from './_where.js';
 
 const KEY = process.env.ANTHROPIC_API_KEY || '';
 
@@ -20,6 +21,7 @@ const SYSTEM = 'You write the short briefing at the top of a family\'s planning 
   'Lead with the next thing the parent must act on, with its time: when to leave, a clash, something due. Anything marked NOT PLANNED YET is important: say plainly that it needs sorting and give the app\'s suggestion as a recommendation. ' +
   'Then one or two other useful things, like what the children need or the weather if it changes plans. ' +
   'Each fact starts with its day in square brackets. Keep every fact on its own day: only say "today" or "tonight" for facts labelled TODAY, say "tomorrow" only for facts labelled tomorrow, and name the day for anything later (for example "on Monday"). A suggested to-do\'s day is when to do it, not when the event is. ' +
+  'If the parent is away from home, do not give them jobs at home, and say times as their phone shows them. ' +
   'Everything listed is still to come; never mention anything as if it has not happened yet unless it is listed. If someone is away on a trip, do not give them jobs at home. ' +
   'Only use the facts given: never invent times, names, days, routes or plans. If the day is quiet, say so in a few words. ' +
   'Write in plain, calm British English, like a thoughtful partner leaving a note. No greeting (the app shows one), no lists, no emoji, no exclamation marks. ' +
@@ -40,6 +42,7 @@ export default async function handler(req, res) {
     const today = todayFrom(b.today);
     const hour = Math.max(0, Math.min(23, parseInt(b.hour, 10) || 8)), minute = Math.max(0, Math.min(59, parseInt(b.minute, 10) || 0));
     const slot = b.slot === 'eve' ? 'eve' : 'day';
+    const where = cleanWhere(b.where);
     const facts = (Array.isArray(b.facts) ? b.facts : []).slice(0, 40).map((f) => String(f || '').replace(/</g, '‹').slice(0, 300)).filter(Boolean);
     if (!facts.length) { res.status(200).json({ enabled: true, text: '' }); return; }
     await takeAiRead(await familyOf(user)); // one read per briefing
@@ -50,7 +53,7 @@ export default async function handler(req, res) {
       max_tokens: 1500,
       output_config: { effort: 'low' },
       system: SYSTEM,
-      messages: [{ role: 'user', content: 'Briefing for ' + (name || 'the parent') + '. Today is ' + sayDate(today) + ', local time ' + hour + ':' + String(minute).padStart(2, '0') + '. ' + SLOT[slot] + '\n\n<facts>\n' + facts.map((f) => '- ' + f).join('\n') + '\n</facts>' }],
+      messages: [{ role: 'user', content: 'Briefing for ' + (name || 'the parent') + '. Today is ' + sayDate(today) + ', local time ' + hour + ':' + String(minute).padStart(2, '0') + '. ' + SLOT[slot] + (where.length ? '\n\n' + whereText(where) : '') + '\n\n<facts>\n' + facts.map((f) => '- ' + f).join('\n') + '\n</facts>' }],
     });
     if (msg.stop_reason === 'refusal' || msg.stop_reason === 'max_tokens') { res.status(200).json({ enabled: true, text: '' }); return; }
     const text = msg.content.filter((x) => x.type === 'text').map((x) => x.text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 600);

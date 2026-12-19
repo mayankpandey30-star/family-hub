@@ -21,13 +21,14 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['email', 'kind', 'start', 'end', 'time', 'from', 'to', 'place', 'name', 'number', 'ref', 'travellers', 'cancelled'],
+        required: ['email', 'kind', 'start', 'end', 'time', 'arrive_time', 'from', 'to', 'place', 'name', 'number', 'ref', 'travellers', 'cancelled'],
         properties: {
           email: { ...str, description: 'The id of the email this booking is in.' },
           kind: { type: 'string', enum: ['flight', 'train', 'bus', 'boat', 'hotel', 'car', 'event', 'food'] },
           start: { ...str, description: 'Departure, check-in, pick-up or event date, YYYY-MM-DD.' },
           end: { ...str, description: 'Arrival, check-out or drop-off date, YYYY-MM-DD. Same as start if one day.' },
           time: { ...str, description: 'Departure or start time HH:MM in local time, or empty.' },
+          arrive_time: { ...str, description: 'Flights, trains, coaches, ferries: arrival time HH:MM in local time at the place it arrives, or empty.' },
           from: { ...str, description: 'Flights, trains, coaches, ferries: the city it leaves from. Otherwise empty.' },
           to: { ...str, description: 'Flights, trains, coaches, ferries: the city it arrives in. Otherwise empty.' },
           place: { ...str, description: 'Hotels, car hire, events, restaurants: the city it is in. Otherwise empty.' },
