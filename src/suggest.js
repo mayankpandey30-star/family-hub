@@ -103,6 +103,7 @@ export function suggest({ today, occ, trips, ai, skip, items, mail, vault }) {
     made.add(norm(v.text)); out.push(v);
   }
   const push = (key, s, ev, src) => {
+    if (ATTEND.test(s.text)) return; // the event is in the diary already: going to it isn't a to-do
     if (skipSet.has(key) || haveSug.has(key) || have.has(norm(s.text)) || made.has(norm(s.text))) return;
     made.add(norm(s.text));
     if (ev.trip && tripHave(ev.trip).has(norm(s.text).split(' ').slice(0, 2).join(' '))) return;
@@ -126,13 +127,34 @@ export function suggest({ today, occ, trips, ai, skip, items, mail, vault }) {
     for (const [i, s] of (aiMap.get(k) || []).entries()) push('ai:' + k + ':' + i, s, e, 'ai');
   }
   const old = ymd(addDays(today, -7));
+  // Something at a set time (an interview, a call, a party) is a diary event, not a to-do (Mayank
+  // 2026-12-19): it's offered for the diary, never once it's over, once however many emails mention it,
+  // and not at all when the diary already has it. Older jobs saved before emails were sorted into
+  // to-dos and events count as events when they have a day and a time, or start with Attend/Join.
+  const diaryAt = (k, t, words) => (occ || []).some((e) => e.date === k && ((t && e.time && Math.abs(mins(e.time) - mins(t)) <= 30) || overlap(words, e.title) >= 2));
   for (const m of mail || []) for (const [i, j] of (m.s || []).entries()) {
     const key = 'mail:' + m.k + ':' + i;
-    if (skipSet.has(key) || haveSug.has(key) || have.has(norm(j.text)) || (j.date && j.date < old)) continue; // a deadline long gone: drop it
+    if (skipSet.has(key) || haveSug.has(key) || have.has(norm(j.text))) continue;
+    const isEv = j.kind === 'event' || (j.date && j.time && j.kind !== 'todo') || ATTEND.test(j.text);
+    if (isEv) {
+      if (!j.date || j.date < td) continue; // over, or no day to put it on
+      const title = cap(String(j.text).replace(ATTEND, '').trim()), slot = 'ev:' + j.date + ':' + (j.time || norm(title));
+      if (made.has(slot) || diaryAt(j.date, j.time, title)) continue;
+      made.add(slot);
+      out.push({ key, kind: 'events', text: title, date: j.date, time: j.time || '', list: '', who: [], trip: j.trip || '', why: m.subj || 'an email', on: j.date, url: m.url || '', src: 'mail' });
+      continue;
+    }
+    if (j.date && j.date < old) continue; // a deadline long gone: drop it
     out.push({ key, kind: 'todos', text: j.text, date: j.date ? (j.date > td ? j.date : td) : '', late: !!j.date && j.date < td, time: j.time || '', list: j.trip ? 'Trip' : 'Home', who: [], trip: j.trip || '', why: m.subj || 'an email', on: '', url: m.url || '', src: 'mail' });
   }
   return out.sort((a, b) => ((a.date || '9999') + (a.time || '')).localeCompare((b.date || '9999') + (b.time || '')) || a.text.localeCompare(b.text));
 }
+
+const ATTEND = /^(attend|join|go to|be at|take part in|dial in to|dial into)\s+(the\s+)?/i;
+const mins = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+const cap = (x) => (x ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+const STOP = new Set('the a an and with for to of on at in your you my call meeting interview remote'.split(' '));
+const overlap = (a, b) => { const w = new Set(norm(a).split(' ').filter((x) => x.length > 2 && !STOP.has(x))); return norm(b).split(' ').filter((x) => w.has(x)).length; };
 
 // Events worth asking Claude about: one-off, coming up soon, no rule fits, not asked about before.
 export function forClaude({ today, occ, asked }) {

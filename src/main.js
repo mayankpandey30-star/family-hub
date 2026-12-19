@@ -384,7 +384,7 @@ function vTodos() {
     (cat.startsWith('proj:') && projById(cat.slice(5)) ? '<p class="note"><a href="#project-' + esc(cat.slice(5)) + '">Open the project</a></p>' : '') + (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
     '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>' +
     // Suggestions come after the family's own list, so the list is what you see first (REV-68).
-    (cat ? '' : sugPanel(sugFor(null), { limit: 3 }));
+    (cat ? '' : sugPanel(sugFor(null).filter((s) => s.kind !== 'events'), { limit: 3 }));
 }
 /* ---------- links between modules ---------- */
 // Each link shows only when both of its modules are on, and the data stays in the module that owns it.
@@ -730,6 +730,11 @@ const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) 
 const cap1 = (x) => (x ? String(x).charAt(0).toUpperCase() + String(x).slice(1) : '');
 function sugRow(s) {
   const td = ymd(new Date());
+  if (s.src === 'mail' && s.kind === 'events') {
+    const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
+    return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">Not in your diary yet: ' + esc(fmtD(s.date)) + (s.time ? ', ' + esc(fmtT(s.time)) : '') + ' · from the email ' + from + '</span></span>' +
+      '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add to diary</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
+  }
   if (s.src === 'mail') {
     const due = !s.date ? 'No date' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : s.date === td ? 'Do it today' : 'Do it by ' + fmtD(s.date)) + (s.time ? ', ' + fmtT(s.time) : '');
     const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
@@ -758,6 +763,12 @@ function markSuggestions(keys, on) {
 }
 function addSuggestion(key) {
   const s = suggestions().find((x) => x.key === key); if (!s) return;
+  if (s.kind === 'events') { // an appointment from an email goes in the diary, not on the to-do list
+    const ev = { id: uid(), title: s.text, date: s.date, time: s.time || '', end: '', who: s.who || [], repeat: 'none', notes: 'From the email “' + s.why + '”.' };
+    put('events', ev); markSuggestions([key], true);
+    toast('In the diary: ' + s.text + ', ' + fmtD(s.date) + (s.time ? ' ' + fmtT(s.time) : ''), () => { del('events', ev.id, true); markSuggestions([key], false); });
+    return;
+  }
   const base = { id: uid(), text: s.text, who: s.who, done: false, sug: s.key, ...(s.trip ? { trip: s.trip } : {}) };
   put('todos', { ...base, list: s.list || (s.trip ? 'Trip' : 'Home'), due: s.date, time: s.time || '', created: Date.now() });
   markSuggestions([key], true);
@@ -817,7 +828,7 @@ async function scanMailJobs() {
       read.push(...(j.read || []));
       const info = Object.fromEntries(part.map((m) => [m.id, m]));
       const by = new Map();
-      for (const x of j.jobs || []) { if (!by.has(x.email)) by.set(x.email, []); if (by.get(x.email).length < 3) by.get(x.email).push({ text: x.text, date: x.date, time: x.time, trip: x.trip }); }
+      for (const x of j.jobs || []) { if (!by.has(x.email)) by.set(x.email, []); if (by.get(x.email).length < 3) by.get(x.email).push({ kind: x.kind || 'todo', text: x.text, date: x.date, time: x.time, trip: x.trip }); }
       for (const [k, list] of by) found.push({ k, d: info[k]?.at ? ymd(new Date(info[k].at)) : td, subj: String(info[k]?.subject || '').slice(0, 120), url: info[k]?.url || '', s: list });
     }
   } catch (e) { stopped = true; } finally {
@@ -1093,7 +1104,8 @@ function holidayPlanHTML(hol, back, kids) {
     const k = ymd(d), away = ctx.awayOn(k), tr = tripOn(k), g = gaps.find((x) => x.date === k);
     const evs = eventsOn(d).filter((e) => !e.type || e.type === 'trip'), care = evs.find((e) => /grand|granny|\bnan|gran\b|childmind|nanny|babysit|club|camp|play ?date|nursery|childcare|au pair/i.test(e.title || ''));
     let st, txt;
-    if (tr && kids.every((m) => away.has(m.id) || (tr.date === k && (!whoArr(tr).length || whoArr(tr).includes(m.id))))) { st = 'ok'; txt = tr.title; }
+    if (!tr && kids.every((m) => away.has(m.id))) { const w = W.whereOn(whereCtx(), kids[0], k); st = 'ok'; txt = 'away' + (w.name ? ' in ' + w.name : ''); }
+    else if (tr && kids.every((m) => away.has(m.id) || (tr.date === k && (!whoArr(tr).length || whoArr(tr).includes(m.id))))) { st = 'ok'; txt = tr.title; }
     else if (g) { st = 'bad'; txt = 'nobody ' + (g.from === '08:00' && g.to === '20:00' ? 'all day' : 'from ' + fmtT(g.from) + ' to ' + fmtT(g.to)); }
     else if (care) { st = 'ok'; txt = care.title; }
     else if (!evs.some((e) => !whoArr(e).length || whoArr(e).some((id) => !H.isKid(mem(id) || {})))) { st = 'todo'; txt = 'nothing planned'; }
@@ -1146,7 +1158,7 @@ function vSchool() {
   }).join('');
   const upcoming = bl.filter((b) => b.end >= td), past = bl.length - upcoming.length;
   const bRow = (b) => '<li class="it"><span class="tx">' + esc(b.name || 'School holiday') + '<span class="sn">' + (b.start === b.end ? esc(fmtD(b.start)) : esc(fmtD(b.start)) + ' to ' + esc(fmtD(b.end))) + '</span></span><button class="x" data-delbreak="' + esc(b.start + '|' + (b.name || '')) + '" aria-label="Remove ' + esc(b.name || 'holiday') + '">×</button></li>';
-  return '<div class="sechead"><h2>School</h2><button class="btn" data-new="events" data-repeat="schoolday">+ School routine</button></div>' +
+  return '<div class="sechead"><h2>School</h2><button class="btn" data-new="events" data-repeat="schoolday">+ School routine</button></div>' + notSortedHTML('school') +
     '<section class="panel sec">' + status + '</section>' +
     (hol ? holidayPlanHTML(hol, backOn(hol), kids) : schoolWeekHTML(kids)) +
     (hol && table ? '<details class="sec fold"><summary>Weekly routine in term time</summary>' + table + '</details>' : '<div class="sec">' + (table || '<div class="panel"><p class="empty">Add a role of Daughter or Son on the Family tab to give each child a timetable.</p></div>') + '</div>') +
@@ -1282,7 +1294,7 @@ document.addEventListener('visibilitychange', applyWake);
 // Each grown-up's briefing for the day is kept in another (type homebrief), so it's written once a day per
 // person, whichever device they open. Which family member a login is: members[].login holds the login's id.
 const HOMESET_ID = 'home-settings', BRIEF_ID = 'home-brief';
-const BRIEF_V = 4; // raise to have today's briefings written again after a change to the facts or the prompt
+const BRIEF_V = 5; // raise to have today's briefings written again after a change to the facts or the prompt
 const homeSet = () => S.events.find((e) => e.id === HOMESET_ID) || {};
 const briefRec = () => S.events.find((e) => e.id === BRIEF_ID) || {};
 S.wx = { state: 'idle', key: '', data: null };
@@ -1568,6 +1580,22 @@ const NEEDS_DAYS = J.NEEDS_YOU;
 // The facts the briefing is written from, plain and short. The same facts make the plain version.
 // From 4 pm the briefing is the evening one: the rest of tonight, then tomorrow, so it's ready for the morning.
 const briefSlot = () => (new Date().getHours() >= 16 ? 'eve' : 'day');
+// The gaps from the ranked Needs you list, for the briefing, in the same order and with the same suggestion
+// the card shows. Journeys, clashes, to-dos and suggestions have their own fact lines already.
+function needFacts(list, me) {
+  const d = todayStart(), td = ymd(d), tm = ymd(addDays(d, 1));
+  const day = (k) => { const n = Math.round((parse(k) - d) / 864e5), nm = DOW[parse(k).getDay()] + ' ' + fmtDL(k); return k <= td ? 'TODAY, ' + DOW[d.getDay()] + ' ' + fmtDL(td) : k === tm ? 'tomorrow, ' + nm : nm + ', in ' + n + ' days'; };
+  let rank = 0;
+  return list.map((x) => {
+    const k = x.key; let date = '', text = '';
+    if (k.startsWith('home:hol:')) { const h = x.fact, l = holPlanLines(h); date = h.date; text = 'What is the plan for ' + (h.b.name || 'the school holiday') + '? ' + h.empty.length + ' weekdays from ' + fmtDL(h.empty[0]) + ' with nothing planned for ' + H.list(h.kids.map((m) => m.name)) + '. Suggested: ' + H.list(l) + '. Decide by ' + fmtDL(h.decide) + '.'; }
+    else if (k.startsWith('home:care:')) { const g = x.fact; date = g.date; text = 'Nobody is free to look after ' + H.list(g.kids.map((m) => m.name)) + ' from ' + fmtT(g.from) + ' to ' + fmtT(g.to) + (g.holiday ? ' (no school)' : '') + '. Suggested: ' + (g.near ? 'ask about ' + g.near.e.title : 'a grandparent, a friend or a holiday club') + '.'; }
+    else if (k.startsWith('home:lift:')) { const l = x.fact; date = l.date; text = 'Nobody is down to take ' + H.list(l.kids.map((m) => m.name)) + ' to ' + l.e.title + ' at ' + fmtT(l.e.time) + '. Free then: ' + H.list(l.free.map((g) => (me && g.id === me.id ? 'you' : g.name))) + '.'; }
+    else if (x.look) { date = x.look.sort; text = x.look.title + '. ' + x.look.sub; }
+    else return '';
+    return '[' + day(date) + '] NOT PLANNED YET (rank ' + ++rank + '): ' + text;
+  }).filter(Boolean).slice(0, 6);
+}
 function briefFacts(me, clashes, due, sugs, look, jCount = 0) {
   const d = todayStart(), td = ymd(d), evs = eventsOn(d), we = d.getDay() === 0 || d.getDay() === 6, eve = briefSlot() === 'eve';
   const nowM = new Date().getHours() * 60 + new Date().getMinutes(), endM = (e) => (e.end ? +e.end.slice(0, 2) * 60 + +e.end.slice(3, 5) : +e.time.slice(0, 2) * 60 + +e.time.slice(3, 5) + 30);
@@ -1648,6 +1676,22 @@ function vHome() {
      tier 2: a child without a grown-up (clashes)
      tier 3: deadlines (overdue or due today, renewals, money, the law)
      tier 4: worth doing (other suggestions) */
+// When a look-ahead item needs deciding, and how bad it is if nobody does. Returns { tier, act, mod } or
+// null for items that only inform (they stay in Coming up, and their own reminder takes over when due).
+//   passport that won't do for a trip: tier 1, 4 months ahead (renewal takes weeks)
+//   passport to check for a trip abroad: tier 3, 6 weeks ahead
+//   trip with nothing booked: tier 3, from 3 months ahead
+//   a renewal that falls while you're away: tier 3, 3 weeks before the trip
+//   dinners not planned this week, project gaps: tier 4, now
+function lookRank(x) {
+  const k = x.key, back = (n) => ymd(addDays(parse(x.sort), -n));
+  if (k.startsWith('home:pp:')) return x.bad ? { tier: 1, act: back(120), mod: 'trips' } : { tier: 3, act: back(42), mod: 'trips' };
+  if (k.startsWith('home:booked:')) return { tier: 3, act: back(90), mod: 'trips' };
+  if (k.startsWith('home:v:')) return x.away ? { tier: 3, act: ymd(addDays(parse(x.away), -21)), mod: 'house' } : null;
+  if (k.startsWith('home:meals:')) return { tier: 4, act: ymd(todayStart()), mod: 'meals' };
+  if (k.startsWith('proj:')) return { tier: 4, act: ymd(todayStart()), mod: 'planner' };
+  return null;
+}
 const HARD = new Set(['passport', 'licence', 'visa', 'ghic', 'mot', 'carins', 'cartax', 'breakdown', 'homeins', 'tvlicence', 'contract']);
 function needsPool(me) {
   const d = todayStart(), td = ymd(d), ctx = homeCtx(), out = [];
@@ -1659,12 +1703,14 @@ function needsPool(me) {
   H.findCareGaps(ctx).filter((g) => !clashes.some((c) => c.date === g.date && c.e.time >= g.from && c.e.time < g.to))
     .forEach((g) => out.push({ key: g.key, mod: modOn('school') ? 'school' : 'planner', tier: 2, sort: g.date, card: () => careCard(g), fact: g }));
   H.findLifts(ctx).forEach((x) => out.push({ key: x.key, mod: 'planner', tier: 2, sort: x.date + 'z', card: () => liftCard(x), fact: x }));
-  // A passport that won't do for a trip is urgent up to 4 months ahead. A general "check the rules"
-  // becomes a deadline 6 weeks before. Until then both wait in Coming up.
+  // School holidays with nothing planned (Mayank 2026-12-19: belongs at the top, with a plan). Ranked by
+  // when it needs deciding (6 weeks before), since clubs and time off go early; once that's passed, by its first day.
+  H.findHolidayPlans(ctx).forEach((x) => out.push({ key: x.key, mod: modOn('school') ? 'school' : 'planner', tier: 2, sort: x.decide > ymd(todayStart()) ? x.decide : x.date, card: () => holPlanCard(x), fact: x }));
+  // Everything the look-ahead rules find goes through one rule (Mayank 2026-12-19: "systematically for
+  // all items"): each kind has a tier (what goes wrong) and a day it needs deciding by. From that day it's
+  // in Needs you, ranked with the rest; before then it waits in Coming up. See lookRank.
   const look = H.lookAhead(ctx).concat(projectLook()).concat(bookedLook());
-  const ahead = (x) => Math.round((parse(x.sort) - d) / 864e5);
-  look.filter((x) => (x.key.startsWith('home:pp:') && (x.bad ? ahead(x) <= 120 : ahead(x) <= 42)) || x.key.startsWith('home:booked:'))
-    .forEach((x) => out.push({ key: x.key, mod: 'trips', tier: x.bad ? 1 : 3, sort: x.sort, row: () => lookRow(x), look: x }));
+  look.forEach((x) => { const r = lookRank(x); if (r && r.act <= td) out.push({ key: x.key, mod: r.mod, tier: r.tier, sort: x.sort < td ? td : x.sort, row: () => lookRow(x), look: x }); });
   const ppBad = new Set(out.filter((x) => x.look?.bad).map((x) => x.look.vid));
   const nt = nextTrip(), ntSoon = nt && Math.round((parse(nt.date) - d) / 864e5) <= 21 && nt.date > td;
   S.todos.filter((t) => !isPack(t) && !isGroc(t) && !t.done && t.due && t.due <= td).forEach((t) => out.push({ key: 'todo:' + t.id, mod: t.trip ? 'trips' : 'planner', tier: 3, sort: t.due, row: () => todoItem(t), todo: t }));
@@ -1685,7 +1731,7 @@ function bookedLook() {
   if (!modOn('trips')) return [];
   const d = todayStart(), td = ymd(d), done = new Set(sugRec().done || []);
   return trips().filter((t) => t.date > td && !t.auto && !String(t.bookings || '').trim() && Math.round((parse(t.date) - d) / 864e5) <= 90)
-    .map((t) => ({ key: 'home:booked:' + t.id, when: fmtDL(t.date), sort: t.date, href: '#trips', title: 'Is ' + t.title + ' booked?', sub: 'No bookings saved for ' + fmtD(t.date) + (tripEnd(t) !== t.date ? ' to ' + fmtD(tripEnd(t)) : '') + '. Add them on the trip so the app can plan around them, or book soon.' }))
+    .map((t) => ({ key: 'home:booked:' + t.id, when: fmtDL(t.date), sort: t.date, href: '#trips', title: 'Is ' + t.title + ' booked?', todo: 'Book ' + t.title, sub: 'No bookings saved for ' + fmtD(t.date) + (tripEnd(t) !== t.date ? ' to ' + fmtD(tripEnd(t)) : '') + '. Add them on the trip so the app can plan around them, or book soon.' }))
     .filter((x) => !done.has(x.key));
 }
 // Nobody is home with the children (REV-70).
@@ -1699,6 +1745,42 @@ function careCard(g) {
     '<p class="note">' + (g.holiday ? 'No school. ' : '') + esc(why) + '.</p>' +
     (g.near ? '<p class="hrec"><b>Suggested: ask about ' + esc(g.near.e.title) + '.</b> That’s on ' + esc(DOW[parse(g.near.d).getDay()]) + ', so maybe ' + esc(day) + ' too?</p>' : '<p class="hrec"><b>Suggested:</b> a grandparent, a friend, or a holiday club. Put it in the diary so everyone knows.</p>') +
     '<div class="acts"><button class="btn small" data-new="events" data-date="' + esc(g.date) + '">Add who has them</button><button class="btn small ghost" data-sugno="' + esc(g.key) + '">It’s sorted</button></div></section>';
+}
+// School holiday weekdays with nothing planned: who has them, with a suggested split and one tap to use it.
+const famWord = (e) => { const m = String(e.title).match(/grand(ma|pa|mother|father|parents?|ad)|granny|\bnan(a|na)?\b|\bgran\b|grampa|auntie|\baunt\b|uncle|childmind|nanny/i); return m ? m[0].charAt(0).toUpperCase() + m[0].slice(1).toLowerCase() : 'Family'; };
+const dayW = (k) => DOW[parse(k).getDay()].slice(0, 3) + ' ' + parse(k).getDate();
+const daysW = (ks) => H.list(ks.map(dayW)) + ' ' + MON[parse(ks[ks.length - 1]).getMonth()];
+function holPlanLines(x) {
+  const me = meMember();
+  return x.plan.map((p) => p.who === 'family' ? 'ask ' + famWord(x.family.e) + ' about ' + daysW(p.days)
+    : p.who === 'club' ? 'a holiday club on ' + daysW(p.days)
+    : (me && p.who.id === me.id ? 'you take ' : p.who.name + ' takes ') + daysW(p.days) + ' off');
+}
+function holPlanCard(x) {
+  const name = x.b.name || 'the school holiday', kids = H.list(x.kids.map((m) => m.name)), n = x.empty.length;
+  const lines = holPlanLines(x), first = lines[0].charAt(0).toUpperCase() + lines[0].slice(1);
+  const away = x.awayGrown.map((g) => { const w = W.whereOn(whereCtx(), g, x.empty[0]); return g.name + ' is away' + (w.away && w.name ? ' (' + w.name + ')' : ''); });
+  const club = x.plan.some((p) => p.who === 'club');
+  return '<section class="sec panel hclash hhol"><p class="hsrc warn">' + svgI('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', 15) + 'School holidays · ' + esc(fmtDL(x.empty[0])) + (n > 1 ? ' to ' + esc(fmtDL(x.empty[n - 1])) : '') + '</p>' +
+    '<h3>What’s the plan for ' + esc(name) + '?</h3>' +
+    '<p class="note">' + n + ' weekdays with nothing planned for ' + esc(kids) + '.' + (away.length ? ' ' + esc(away.join('. ')) + ' for some of it.' : '') + (x.family ? ' ' + esc(famWord(x.family.e)) + ' last had them on ' + esc(fmtD(x.family.d)) + '.' : '') + '</p>' +
+    '<p class="hrec"><b>Suggested: ' + esc(H.list([first, ...lines.slice(1)])) + '.</b> ' + (x.decide <= ymd(todayStart()) ? (club ? 'Holiday clubs fill up, so book soon.' : 'Worth sorting now.') : (club ? 'Holiday clubs fill up early, so book by ' : 'Worth sorting by ') + esc(fmtD(x.decide)) + '.') + '</p>' +
+    '<div class="acts"><button class="btn small" data-holplan="' + esc(x.key) + '">Use this plan</button><button class="btn small ghost" data-sugno="' + esc(x.key) + '">It’s sorted</button></div></section>';
+}
+// "Use this plan": each day goes in the diary so everyone can see it, and asking family or booking the
+// club becomes a to-do by the decide date. All undoable.
+function useHolPlan(key) {
+  const x = H.findHolidayPlans(homeCtx()).find((y) => y.key === key); if (!x) return;
+  const kidIds = x.kids.map((m) => m.id), kids = H.list(x.kids.map((m) => m.name)), evs = [], todos = [], me = meMember();
+  for (const p of x.plan) {
+    const fam = p.who === 'family' ? famWord(x.family.e) : '';
+    const title = p.who === 'family' ? fam + ' has ' + kids + ' (to ask)' : p.who === 'club' ? 'Holiday club: ' + kids + ' (to book)' : p.who.name + ' off with ' + kids;
+    p.days.forEach((k) => evs.push({ id: uid(), title, date: k, time: '', end: '', who: [...(p.who.id ? [p.who.id] : []), ...kidIds], repeat: 'none', notes: 'Plan for ' + (x.b.name || 'the school holiday') + '.' }));
+    if (p.who === 'family' || p.who === 'club') todos.push({ id: uid(), text: p.who === 'family' ? 'Ask ' + fam + ' about ' + daysW(p.days) : 'Book a holiday club for ' + daysW(p.days), list: 'School', due: x.decide, time: '', who: me && !H.isKid(me) ? [me.id] : [], done: false, created: Date.now() });
+    if (p.who.id) todos.push({ id: uid(), text: (me && p.who.id === me.id ? 'Book ' : 'Ask ' + p.who.name + ' to book ') + daysW(p.days) + ' off work', list: 'School', due: x.decide, time: '', who: [p.who.id], done: false, created: Date.now() });
+  }
+  evs.forEach((e) => put('events', e)); todos.forEach((t) => put('todos', t));
+  toast('In the diary for ' + (x.b.name || 'the holiday') + ', with ' + todos.length + (todos.length === 1 ? ' to-do' : ' to-dos'), () => { evs.forEach((e) => del('events', e.id, true)); todos.forEach((t) => del('todos', t.id, true)); });
 }
 // A child's plan with no grown-up on it: who's taking them? (REV-70)
 function liftCard(x) {
@@ -1720,7 +1802,7 @@ function poolHTML(items) {
 // The top of a module's tab: what isn't sorted yet in that module (REV-69).
 function notSortedHTML(mod) {
   if (S.mode === 'loading') return '';
-  const l = needsPool(meMember()).list.filter((x) => x.mod === mod); if (!l.length) return '';
+  const l = needsPool(meMember()).list.filter((x) => x.mod === mod && !isTask(x)); if (!l.length) return '';
   return '<div class="notsorted"><div class="sechead"><h2>Not sorted yet</h2><span class="meta">' + l.length + '</span></div>' + poolHTML(l.slice(0, 5)) + (l.length > 5 ? '<p class="note">' + (l.length - 5) + ' more on Home.</p>' : '') + '</div>';
 }
 // Coming up: the next week, the next trip, projects and later dates, in date order, one line each.
@@ -1747,17 +1829,29 @@ function comingUp(ctx, clashes, look) {
   return rows.length ? '<section class="sec panel hlook hup"><ul class="items">' + shown.map((x) => x.key ? lookRow(x) : '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + (x.sub ? '<span class="sn">' + esc(x.sub) + '</span>' : '') + '</a></li>').join('') + '</ul>' +
     (rows.length > 8 ? '<button class="linkish" data-upall="1">' + (S.upAll ? 'Show fewer' : 'Show ' + (rows.length - 8) + ' more') + '</button>' : '') + '</section>' : '<section class="sec panel"><p class="empty">Nothing coming up in the next week.</p></section>';
 }
+const isTask = (x) => !!x.todo || (!!x.sug && x.sug.kind !== 'events');
+// To do on Home: overdue and due to-dos, then suggested ones, ranked as in the pool; the rest on To-dos.
+function tasksHTML(tasks) {
+  if (!tasks.length) return '';
+  const shown = tasks.slice(0, 4), rest = tasks.length - shown.length;
+  return '<div class="sechead"><h2>To do</h2><a class="linkish" href="#todos">' + (rest > 0 ? rest + ' more' : 'All to-dos') + '</a></div>' +
+    '<section class="sec panel hlook htasks"><ul class="items">' + shown.map((x) => x.row()).join('') + '</ul></section>';
+}
 function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const pool = needsPool(me), { clashes, jSoon } = pool, list = pool.list;
+  const pool = needsPool(me), { clashes, jSoon } = pool, all = pool.list;
+  // Needs you is for what needs thinking about or deciding; tasks (to-dos and suggested to-dos) have their
+  // own list below it (Mayank 2026-12-19: a to-do is different from something to think about).
+  const list = all.filter((x) => !isTask(x)), tasks = all.filter(isTask);
   // Journeys further off than Needs you still show in Coming up, with their suggestion.
   const later = journeysToPlan(J.PLAN_AHEAD).filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); if (f.back) return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting home from ' + J.airportName(f) + ' after ' + J.backName(f), sub: 'Suggested: ' + recWords(f, rec, me) + '. ' + rec.why }; return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; });
   const look = later.concat(pool.look).sort((a, b) => a.sort.localeCompare(b.sort));
-  const due = list.filter((x) => x.todo).map((x) => x.todo), sugs = list.filter((x) => x.sug).map((x) => x.sug);
+  const due = all.filter((x) => x.todo).map((x) => x.todo), sugs = all.filter((x) => x.sug).map((x) => x.sug);
   const f = briefFacts(me, clashes, due, sugs, look.slice(0, 6), jSoon.length);
-  f.needs = list.length;
+  f.lines.push(...needFacts(all, me));
+  f.needs = all.length;
   const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V && saved.slot === briefSlot();
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   // In the evening, once today's plans are over, Today turns into Tomorrow.
@@ -1774,6 +1868,7 @@ function homeHTML() {
     '<div class="grid2"><div>' +
     '<div class="sechead"><h2>Needs you</h2>' + (list.length ? '<span class="meta">' + (rest > 0 ? top.length + ' of ' + list.length : list.length) + '</span>' : '') + '</div>' +
       (list.length ? poolHTML(top) + (rest > 0 ? '<button class="linkish hmore" data-needsall="1">' + rest + ' more' + (moreTxt ? ': ' + esc(moreTxt) + (rest > 2 ? '…' : '') : '') + '</button>' : S.needsAll && list.length > 3 ? '<button class="linkish hmore" data-needsall="1">Show fewer</button>' : '') : '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
+    tasksHTML(tasks) +
     '<section class="sec panel htoday"><div class="sechead"><h2>' + (showTm ? 'Tomorrow' : 'Today') + '</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
       (dayEvs.length ? '<ul class="sched">' + dayEvs.map((e) => evRow(e, day, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary ' + (showTm ? 'tomorrow' : 'today') + '.</p>') +
       '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || (awayTrip(dk) ? 'Away' : 'Not planned')) + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due ' + (showTm ? 'by tomorrow' : 'today') + '</span><b>' + (dueN ? dueN + (dueN === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
@@ -1947,7 +2042,7 @@ function newVault(cat) {
 /* ---------- taps and clicks ---------- */
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fs]')) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen().catch(() => {}); return; }
-  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-looktodo],[data-lift],[data-schooltodo],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow],[data-whereedit],[data-wherehome]'); if (!t) return;
+  const t = e.target.closest('[data-who],[data-new],[data-edit],[data-del],[data-wk],[data-clear],[data-delbreak],[data-newtrip],[data-tfscan],[data-tjob],[data-padd],[data-pno],[data-pall],[data-sugadd],[data-sugno],[data-sugall],[data-newrecipe],[data-meal],[data-mwk],[data-mslots],[data-needsall],[data-upall],[data-looktodo],[data-holplan],[data-lift],[data-schooltodo],[data-groc],[data-rtag],[data-tcat],[data-vnew],[data-vby],[data-mailrem],[data-mailev],[data-mailreset],[data-gev],[data-gconnect],[data-gretry],[data-gdisconnect],[data-auth],[data-signout],[data-hme],[data-hmine],[data-qa],[data-notown],[data-totown],[data-famadd],[data-famdel],[data-newproj],[data-projdone],[data-lunch],[data-lunchgroc],[data-clearaway],[data-jhow],[data-whereedit],[data-wherehome]'); if (!t) return;
   if (t.dataset.lunch) { const [id, wd] = t.dataset.lunch.split('|'); setLunch(id, +wd, t.getAttribute('aria-pressed') !== 'true'); return; }
   if (t.dataset.lunchgroc) { addLunchGroc(t.dataset.lunchgroc); return; }
   if (t.dataset.clearaway) { const l = awayMeals(parse(t.dataset.clearaway)); l.forEach((m) => del('events', m.id, true)); toast(l.length + (l.length === 1 ? ' meal' : ' meals') + ' cleared', () => l.forEach((m) => put('events', m))); return; }
@@ -1985,6 +2080,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.newrecipe) { openDlg('events', { id: uid(), type: 'recipe', title: '', ingredients: '', link: '', tags: '', notes: '' }, true); return; }
   if (t.dataset.meal) { const [k, sl = 'dinner'] = t.dataset.meal.split('|'), ex = mealAt(k, sl); openDlg('events', ex || { id: mealId(k, sl), type: 'meal', date: k, slot: sl, recipe: '', title: '' }, !ex); return; }
   if (t.dataset.looktodo) { const id = uid(); put('todos', { id, text: t.dataset.text, list: 'Home', who: [], due: ymd(new Date()), done: false, created: Date.now() }); markSuggestions([t.dataset.looktodo], true); toast('Added “' + t.dataset.text + '” for today', () => { del('todos', id, true); markSuggestions([t.dataset.looktodo], false); }); return; }
+  if (t.dataset.holplan) { useHolPlan(t.dataset.holplan); return; }
   if (t.dataset.lift) { const ev = S.events.find((x) => x.id === t.dataset.lift), g = mem(t.dataset.by); if (ev && g) { put('events', { ...ev, who: [...new Set([...whoArr(ev), g.id])] }); toast(g.name + ' is on ' + ev.title + ' now', () => put('events', ev)); } return; }
   if (t.dataset.schooltodo) { const id = uid(); put('todos', { id, text: 'Uniform, PE kit and bags ready', list: 'School', who: [], due: t.dataset.schooltodo, done: false, created: Date.now() }); toast('Added for ' + fmtD(t.dataset.schooltodo), () => del('todos', id, true)); return; }
   if (t.dataset.needsall) { S.needsAll = !S.needsAll; render(); return; }

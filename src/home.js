@@ -211,6 +211,50 @@ export function findLifts(ctx, days = 7) {
   return out.filter((c) => !ctx.done.has(c.key));
 }
 
+/* ---------- school holidays with nothing planned: a plan, not just a question ---------- */
+// A break in the next 10 weeks with 2 or more weekdays where the children are home and nothing is in the
+// diary for them. Holiday clubs and time off go early, so it's raised well ahead with a suggested split:
+// family who had them before first, then a couple of days off each for the grown-ups who are home, and a
+// holiday club for the rest.
+const FAMILY = /grand(ma|pa|mother|father|parents?|ad)|granny|\bnan(a|na)?\b|\bgran\b|grampa|auntie|\baunt\b|uncle|childmind|nanny/i;
+export function findHolidayPlans(ctx, days = 70) {
+  const kids = ctx.members.filter(isKid), grown = ctx.members.filter((m) => !isKid(m));
+  if (!kids.length || !ctx.hasTerms) return [];
+  const out = [], n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()), td = ymd(d0), end = ymd(addDays(d0, days));
+  const kidIds = new Set(kids.map((m) => m.id));
+  for (const b of ctx.breaks()) {
+    if (b.end < ymd(addDays(d0, 3)) || b.start > end) continue;
+    const empty = [], away = {};
+    for (let d = parse(b.start > td ? b.start : ymd(addDays(d0, 1))); ymd(d) <= b.end; d = addDays(d, 1)) {
+      const k = ymd(d);
+      if (d.getDay() === 0 || d.getDay() === 6 || ctx.tripOn(k)) continue;
+      const aw = ctx.awayOn ? ctx.awayOn(k) : new Set();
+      if (kids.every((m) => aw.has(m.id))) continue; // the children are away (with family, on a trip)
+      const evs = ctx.eventsOn(d).filter((e) => !e.type && e.repeat !== 'schoolday' && e.repeat !== 'termweekly');
+      if (evs.some((e) => { const w = ctx.whoArr(e); return !w.length || w.some((id) => kidIds.has(id)) || FAMILY.test(e.title || ''); })) continue;
+      empty.push(k); away[k] = aw;
+    }
+    if (empty.length < 2) continue;
+    // Family who looked after them in the last year, newest first.
+    let family = null;
+    for (let i = 1; i <= 365 && !family; i++) { const d = addDays(d0, -i), e = ctx.eventsOn(d).find((x) => !x.type && FAMILY.test(x.title || '')); if (e) family = { e, d: ymd(d) }; }
+    // Grown-ups at home on those days, and how many days off each could cover (2 each at most).
+    const plan = [], left = [...empty];
+    if (family) plan.push({ who: 'family', days: left.splice(0, Math.min(2, left.length - 1)) });
+    for (const g of grown) {
+      if (!left.length) break;
+      const mine = left.filter((k) => !away[k].has(g.id)).slice(0, 2);
+      if (!mine.length) continue;
+      plan.push({ who: g, days: mine }); mine.forEach((k) => left.splice(left.indexOf(k), 1));
+    }
+    if (left.length) plan.push({ who: 'club', days: left });
+    const awayGrown = grown.filter((g) => empty.some((k) => away[k].has(g.id)));
+    const decide = ymd(addDays(parse(empty[0]), -42));
+    out.push({ key: 'home:hol:' + b.start + ':' + empty.length, b, date: empty[0], empty, kids: kids.filter((m) => empty.some((k) => !away[k].has(m.id))), family, plan, awayGrown, decide: decide > td ? decide : td });
+  }
+  return out.filter((x) => !ctx.done.has(x.key));
+}
+
 /* ---------- passport rules by country ---------- */
 // Schengen area: the passport must run out at least 3 months after the day you leave
 // (https://www.gov.uk/foreign-travel-advice/poland/entry-requirements). Other countries vary, so they get
@@ -226,18 +270,7 @@ export function passportRule(place, leave) {
 export function lookAhead(ctx) {
   const out = [], n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()), td = ymd(d0), end = ymd(addDays(d0, 60));
   const kids = new Set(ctx.members.filter(isKid).map((m) => m.id));
-  // School-holiday weekdays with nothing on for the children.
-  for (const b of ctx.breaks()) {
-    if (b.end < ymd(addDays(d0, 3)) || b.start > end || !kids.size) continue;
-    const empty = [];
-    for (let d = parse(b.start > td ? b.start : ymd(addDays(d0, 1))); ymd(d) <= b.end; d = addDays(d, 1)) {
-      if (d.getDay() === 0 || d.getDay() === 6 || ctx.tripOn(ymd(d))) continue;
-      const evs = ctx.eventsOn(d).filter((e) => !e.type && e.repeat !== 'schoolday' && e.repeat !== 'termweekly');
-      if (!evs.some((e) => { const w = ctx.whoArr(e); return !w.length || w.some((id) => kids.has(id)); })) empty.push(ymd(d));
-    }
-    if (empty.length >= 2) out.push({ key: 'home:hol:' + b.start + ':' + empty.length, when: ctx.fmtShort(empty[0]) + (empty.length > 1 ? ' to ' + ctx.fmtShort(empty[empty.length - 1]) : ''), sort: empty[0],
-      title: empty.length + ' ' + (b.name || 'school holiday') + ' weekdays with nothing planned', sub: 'Holiday club, family, a day off, or plans with friends?', href: '#school' });
-  }
+  // School-holiday weekdays with nothing planned are raised by findHolidayPlans (Needs you), not here.
   // Dinners, once the family plans meals in the app.
   if (ctx.usesMeals) {
     const free = [...Array(7)].map((_, i) => addDays(d0, i + 1)).filter((d) => !ctx.mealName(ctx.mealOn(d)) && !ctx.tripOn(ymd(d)));
@@ -247,7 +280,7 @@ export function lookAhead(ctx) {
   for (const { v, st } of ctx.vaultAhead()) {
     if (st.state === 'act' || st.state === 'expired' || st.days < 4 || st.days > 60) continue;
     const t = ctx.tripOn(st.next);
-    out.push({ key: 'home:v:' + v.id + ':' + st.next, when: ctx.fmtShort(st.next), sort: st.next, title: ctx.vName(v) + (ctx.isCelebration(v) ? '' : t ? ' while you’re away' : ''), sub: ctx.vDetail(v, st) + (t && !ctx.isCelebration(v) ? '. That’s during the ' + t.title + ' trip.' : ''), href: ctx.isCelebration(v) ? '#family' : '#house' });
+    out.push({ key: 'home:v:' + v.id + ':' + st.next, away: t && !ctx.isCelebration(v) ? t.date : '', todo: t && !ctx.isCelebration(v) ? ctx.vName(v) + ' before the ' + t.title + ' trip' : '', when: ctx.fmtShort(st.next), sort: st.next, title: ctx.vName(v) + (ctx.isCelebration(v) ? '' : t ? ' while you’re away' : ''), sub: ctx.vDetail(v, st) + (t && !ctx.isCelebration(v) ? '. That’s during the ' + t.title + ' trip.' : ''), href: ctx.isCelebration(v) ? '#family' : '#house' });
   }
   // Passports for trips abroad (REV-70). Where the rule for the country is known, it's checked exactly:
   // the Schengen countries want 3 months left after the day you leave. Elsewhere, anything under 6 months
