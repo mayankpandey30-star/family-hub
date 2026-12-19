@@ -713,3 +713,12 @@ details.fold>summary{cursor:pointer;font-weight:600;min-height:44px;display:flex
 /* modules still to come: greyed-out tabs */
 #tabs a.soon,#moreSheet a.soon{opacity:.45}
 #moreSheet a.soon .meta{margin-left:6px}
+
+/* Who can sign in (REV-20) */
+.memlist{list-style:none;margin:8px 0;padding:0}
+.memlist li{border-top:1px solid var(--line2);padding:8px 0}
+.memlist li:first-child{border-top:0}
+.memrow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.memrow b{font-weight:600;word-break:break-all}
+.memask{margin-top:8px;padding:12px;border-radius:10px;background:var(--sunk)}
+.memask p{margin:0 0 4px}

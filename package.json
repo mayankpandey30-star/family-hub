@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:isolation": "node scripts/isolation-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
