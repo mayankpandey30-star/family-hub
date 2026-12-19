@@ -1209,21 +1209,29 @@ const TAB_ICONS = {
   meals: '<path d="M6 3v8a2 2 0 0 0 2 2v8M10 3v8a2 2 0 0 1-2 2M8 3v6M17 3c-1.7 0-3 2-3 5s1.3 4 3 4v9"/>',
   school: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c2 2 10 2 12 0v-5"/>',
   house: '<path d="M4 21V10l8-6 8 6v11z"/><path d="M9 21v-6h6v6"/>',
+  health: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  money: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/>',
   family: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14c2.8 0 5 2.2 5 5"/>',
 };
 let navKey = '';
 const navHref = (n) => '#' + (n.id === 'planner' ? S.planView : n.views[0]);
 function renderNav(on) {
   const key = [...on].join(',') + '|' + S.planView; if (key === navKey) return; navKey = key;
-  const navs = M.NAV.filter((n) => !n.mod || on.has(n.mod)), byId = Object.fromEntries(M.NAV.map((n) => [n.id, n]));
-  $('tabs').innerHTML = navs.map((n) => '<a href="' + navHref(n) + '" data-nav="' + n.id + '">' + esc(n.label) + '</a>').join('');
+  const navs = M.navsOn(on), byId = Object.fromEntries(M.NAV.map((n) => [n.id, n]));
+  const soon = (id) => (byId[id].soon ? ' class="soon" title="Coming soon"' : '');
+  $('tabs').innerHTML = navs.map((n) => '<a href="' + navHref(n) + '" data-nav="' + n.id + '"' + soon(n.id) + '>' + esc(n.label) + '</a>').join('');
   const { bar, more } = M.phoneTabs(on);
   for (const a of [...$('tabbar').querySelectorAll('a')]) a.remove();
   $('moreBtn').insertAdjacentHTML('beforebegin', bar.map((id) => '<a href="' + navHref(byId[id]) + '" data-nav="' + id + '">' + svgI(TAB_ICONS[id] || TAB_ICONS.home, 22).replace('stroke-width="1.7"', 'stroke-width="1.8"') + esc(byId[id].label) + '</a>').join(''));
-  $('moreSheet').innerHTML = more.map((id) => '<a href="' + navHref(byId[id]) + '" data-nav="' + id + '">' + esc(byId[id].label) + '</a>').join('');
+  $('moreSheet').innerHTML = more.map((id) => '<a href="' + navHref(byId[id]) + '" data-nav="' + id + '"' + soon(id) + '>' + esc(byId[id].label) + (byId[id].soon ? ' <span class="meta">Soon</span>' : '') + '</a>').join('');
 }
 // Planner holds four screens; a strip at the top moves between them, and the Planner tab reopens the last one.
 S.planView = 'today'; try { const pv = localStorage.getItem('fh-planview'); if (M.PLANNER_VIEWS.some(([v]) => v === pv && v !== 'board')) S.planView = pv; } catch (e) {}
+// Health and Money are planned but not built: their tabs open this page and nothing is stored.
+function vSoon(id) {
+  const m = M.moduleById(id);
+  return '<div class="sechead"><h2>' + esc(m.name) + ' <span class="meta">Coming soon</span></h2></div><div class="panel soonp"><p class="empty">' + esc(m.blurb) + '</p><p class="note">This part of Family Hub isn’t built yet, so there’s nothing here and nothing is stored.</p></div>';
+}
 function plannerNav() {
   return '<nav class="seg ptabs" aria-label="Planner">' + M.PLANNER_VIEWS.map(([v, l]) => '<a class="chip" href="#' + v + '" aria-pressed="' + (S.view === v) + '">' + esc(l) + '</a>').join('') + '</nav>';
 }
@@ -1779,7 +1787,7 @@ function homeTownSettings() {
   return '<div class="sechead" style="margin-top:32px" id="hometown"><h2>Home town</h2></div><div class="panel"><p class="note">' + (t ? 'Weather and what to wear on Home are for <b>' + esc(t.place) + '</b>. ' : 'Used for the weather and what to wear on Home. ') + 'Only the town’s rough map position is sent to the free weather service Open-Meteo, never your address.</p>' + townFormHTML(t ? 'Change town' : 'Your town or city') + (t ? '<button class="linkish" data-notown="1">Turn weather off</button>' : '') + '</div>';
 }
 
-const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, projects: vProjects, house: vHouse, family: vFamily, board: vBoard };
+const VIEWS = { home: vHome, today: vToday, week: vWeek, school: vSchool, meals: vMeals, trips: vTrips, todos: vTodos, projects: vProjects, house: vHouse, family: vFamily, board: vBoard, health: () => vSoon('health'), money: () => vSoon('money') };
 function render() {
   const out = S.mode === 'auth' || S.mode === 'setup';
   document.body.classList.toggle('signed-out', out);
