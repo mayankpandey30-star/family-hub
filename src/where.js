@@ -84,7 +84,7 @@ export function groups(ctx, k) {
 
 // Plain lines for Claude: home, where each person is now and until when, local times, and anyone who
 // sets off or comes back in the next fortnight. `meId` is the person using the app, called "you".
-export function aiLines(ctx, today, { meId = '', now = new Date(), ahead = 14 } = {}) {
+export function aiLines(ctx, today, { meId = '', now = new Date(), ahead = 21 } = {}) {
   const out = [], h = ctx.home, names = (ms) => list(ms.map((m) => m.name + (m.id === meId ? ' (you)' : '')));
   const here = phoneZone();
   if (h && h.name) out.push('Home is ' + (h.place || h.name) + (h.tz ? ' (time there now: ' + localTime(h.tz, now) + ')' : '') + '.');

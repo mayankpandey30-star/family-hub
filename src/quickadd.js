@@ -6,8 +6,8 @@
 import { htmlToText } from './tripscan.js';
 import * as V from './vault.js';
 
-const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Meal', school_holiday: 'No school', vault: 'Key date' };
-const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'groceries', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'house' };
+const KIND_LABEL = { event: 'Event', todo: 'To-do', grocery: 'Groceries', reminder: 'To-do', trip: 'New trip', booking: 'Trip booking', recipe: 'Recipe', meal: 'Meal', school_holiday: 'No school', vault: 'Key date', away: 'Where they are' };
+const KIND_TAB = { event: 'week', todo: 'todos', grocery: 'groceries', reminder: 'todos', trip: 'trips', booking: 'trips', recipe: 'meals', meal: 'meals', school_holiday: 'school', vault: 'house', away: 'family' };
 const REPEAT_WORDS = { daily: 'every day', weekdays: 'weekdays', weekends: 'weekends', weekly: 'every week', schoolday: 'school days', termweekly: 'weekly in term' };
 const MAX_FILES = 4, MAX_PDF = 2_200_000, MAX_SIDE = 1800;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -77,6 +77,7 @@ export function setupQuickAdd(app) {
       today: ymd(td),
       members: S.members.map((m) => ({ id: m.id, name: m.name, role: m.role || '' })),
       trips: app.trips().filter((t) => app.tripEnd(t) >= cutoff).map((t) => ({ id: t.id, title: t.title, date: t.date, until: app.tripEnd(t) })),
+      where: app.whereLines ? app.whereLines() : [],
       lists, recipes: app.recipes().map((r) => ({ id: r.id, title: r.title })),
     };
   }
@@ -113,6 +114,7 @@ export function setupQuickAdd(app) {
         const title = c.id === 'birthday' && who.length === 1 && app.mem(who[0])?.name === it.title ? '' : it.title;
         return { c: 'events', obj: { id: uid(), type: 'vault', cat: c.id, title, date, who, every: c.every, lead: c.lead, noYear: noYear && c.group === 'Celebrations', notes: it.notes } };
       }
+      case 'away': return { away: { who, name: it.title, from: it.date, until: it.end_date } };
       case 'school_holiday': return { holiday: { name: it.title, start: it.date, end: it.end_date && it.end_date >= it.date ? it.end_date : it.date } };
     }
     return null;
@@ -123,6 +125,7 @@ export function setupQuickAdd(app) {
     if (it.kind === 'event') { bits.push(when(it.date, it.time) + (it.end_time ? ' to ' + fmtT(it.end_time) : '')); if (it.repeat && it.repeat !== 'none') bits.push('↻ ' + REPEAT_WORDS[it.repeat] + (it.end_date ? ' until ' + fmtD(it.end_date) : '')); else if (it.end_date > it.date) bits.push('to ' + fmtD(it.end_date)); }
     if (it.kind === 'todo') bits.push(trip ? trip.title + ' trip' : (it.list || 'Home') + ' list', it.date ? 'due ' + fmtD(it.date) : '');
     if (it.kind === 'reminder') bits.push(when(it.date, it.time), trip ? trip.title + ' trip' : '');
+    if (it.kind === 'away') bits.push(it.date ? 'from ' + fmtD(it.date) : 'from now', it.end_date ? 'until ' + fmtD(it.end_date) : '');
     if (it.kind === 'trip' || it.kind === 'school_holiday') bits.push(fmtD(it.date) + (it.end_date && it.end_date !== it.date ? ' to ' + fmtD(it.end_date) : ''));
     if (it.kind === 'booking' && trip) bits.push('Adds to the ' + trip.title + ' trip');
     if (it.kind === 'vault') { const c = V.VCAT[it.vault_type] || V.VCAT.other; bits.push(c.label, it.date ? (/^1900-/.test(it.date) ? fmtD(ymd(new Date()).slice(0, 4) + it.date.slice(4)).replace(/^\w+ /, '') : fmtD(it.date)) : ''); }
@@ -137,6 +140,12 @@ export function setupQuickAdd(app) {
   function addOne(card, edited) {
     const it = card.it, b = build(it);
     if (!b) { card.state = 'gone'; draw(); return; }
+    if (b.away) {
+      const before = app.whereSnapshot();
+      card.state = 'adding'; draw();
+      app.saveWhereMany(b.away).then((ok) => { card.state = ok ? 'added' : 'new'; if (ok) card.undo = () => app.restoreWhere(before); draw(); });
+      return;
+    }
     if (b.holiday) {
       const before = app.termsRec()?.breaks || [];
       app.saveBreaks([...before, b.holiday]);
@@ -151,7 +160,7 @@ export function setupQuickAdd(app) {
   }
   function editOne(card) {
     const b = build(card.it); if (!b) return;
-    if (b.holiday) { addOne(card); return; }
+    if (b.holiday || b.away) { addOne(card); return; }
     app.openDlg(b.c, b.obj, !b.was, { noDelete: true, after: (saved) => addOne(card, saved) });
   }
 
@@ -175,7 +184,7 @@ export function setupQuickAdd(app) {
         const i = Q.result.cards.indexOf(c), it = c.it, done = c.state === 'added';
         return '<div class="qacard' + (done ? ' done' : '') + '"><span class="qak">' + esc(KIND_LABEL[it.kind]) + '</span><div class="qat"><b>' + esc(mealTitle(it)) + '</b><span class="sn">' + esc(detail(it)) + '</span>' + (it.alt_date && !done ? '<button type="button" class="linkish qaalt" data-qaalt="' + i + '">Or did you mean ' + esc(fmtD(it.alt_date)) + '?</button>' : '') + '</div><div class="ma">' +
           (done ? '<span class="qaok">Added</span><a class="btn small ghost" href="#' + KIND_TAB[it.kind] + '" data-qago="1">Open</a><button type="button" class="btn small ghost" data-qaundo="' + i + '">Undo</button>'
-            : '<button type="button" class="btn small" data-qaadd="' + i + '">Add</button>' + (it.kind !== 'school_holiday' ? '<button type="button" class="btn small ghost" data-qaedit="' + i + '">Edit</button>' : '') + '<button type="button" class="btn small ghost" data-qaskip="' + i + '">Skip</button>') + '</div></div>';
+            : '<button type="button" class="btn small" data-qaadd="' + i + '">Add</button>' + (it.kind !== 'school_holiday' && it.kind !== 'away' ? '<button type="button" class="btn small ghost" data-qaedit="' + i + '">Edit</button>' : '') + '<button type="button" class="btn small ghost" data-qaskip="' + i + '">Skip</button>') + '</div></div>';
       }).join('');
     }
     $q('qaOut').innerHTML = h;

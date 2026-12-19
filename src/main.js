@@ -1333,21 +1333,28 @@ function ensureHomeTz() {
     const r = homeSet(); if (r.town && !r.town.tz) put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', town: { ...r.town, tz: x.tz, cc: r.town.cc || x.cc } });
   }, () => {});
 }
-async function saveWhere(id, name, from, until) {
-  const m = mem(id); if (!m) return;
+const whereSnapshot = () => homeSet().where || {};
+const restoreWhere = (was) => { const x = homeSet(); put('events', { ...x, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: was }); };
+// Looks the place up and sets it for each person. Returns the saved entry, or null (with a toast saying why).
+async function saveWhereMany({ who, name, from, until }) {
+  const ids = (who || []).filter((id) => mem(id)); if (!ids.length || !name) return null;
   let p = null;
-  try { p = await W.findPlace(name); } catch (e) { toast('Couldn’t look that place up just now. Try again in a minute.'); return; }
-  if (!p) { toast('Couldn’t find “' + name + '”. Try the nearest town or city, or the country.'); return; }
+  try { p = await W.findPlace(name); } catch (e) { toast('Couldn’t look that place up just now. Try again in a minute.'); return null; }
+  if (!p) { toast('Couldn’t find “' + name + '”. Try the nearest town or city, or the country.'); return null; }
   const td = ymd(new Date()), r = homeSet(), was = r.where || {};
   const e = { name: p.name, place: p.place, lat: p.lat, lon: p.lon, cc: p.cc, tz: p.tz, from: from && from > td ? from : '', until: until && until >= (from || td) ? until : '' };
-  put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: { ...W.tidy(was, td), [id]: e } });
-  S.whereEdit = '';
-  toast(m.name + ': ' + W.label({ away: true, ...e }, fmtDL), () => { const x = homeSet(); put('events', { ...x, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: was }); });
+  put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: { ...W.tidy(was, td), ...Object.fromEntries(ids.map((id) => [id, e])) } });
+  return e;
+}
+async function saveWhere(id, name, from, until) {
+  const was = whereSnapshot(), e = await saveWhereMany({ who: [id], name, from, until }); if (!e) return;
+  S.whereEdit = ''; render();
+  toast(mem(id).name + ': ' + W.label({ away: true, ...e }, fmtDL), () => restoreWhere(was));
 }
 function clearWhere(id) {
   const r = homeSet(), was = r.where || {}, next = { ...W.tidy(was, ymd(new Date())) }; delete next[id];
   put('events', { ...r, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: next });
-  S.whereEdit = '';
+  S.whereEdit = ''; render();
   toast((mem(id)?.name || 'They') + ' is back at home', () => { const x = homeSet(); put('events', { ...x, id: HOMESET_ID, type: 'homeset', title: 'Home settings', where: was }); });
 }
 S.whereEdit = '';
@@ -1386,10 +1393,12 @@ function awayWeather() {
     return { ...g, wx, sum: wx ? H.weatherSummary(wx, fmtT) : null, tips: wx ? H.wearTips(wx, homeCtx(), new Set(g.ms.map((m) => m.id))) : [] };
   });
 }
+// One group's what-to-wear: a single line when they share it, otherwise each person's own.
+const tipWords = (a) => (a.tips.length === 1 ? a.tips[0].text : a.tips.map((r) => H.list(r.ms.map((m) => m.name)) + ': ' + r.text).join(' '));
 function awayWxHTML(list) {
   const rows = list.filter((a) => a.sum);
   if (!rows.length) return '';
-  return '<div class="hwear hwaway"><span class="wlab">Where everyone else is</span><ul>' + rows.map((a) => '<li><span class="hdots">' + a.ms.map(face).join('') + '</span><span><b>' + esc(H.list(a.ms.map((m) => m.name))) + ' in ' + esc(a.w.name) + ':</b> ' + esc([a.sum.now + ' ' + a.sum.label.toLowerCase(), a.sum.high && 'high ' + a.sum.high, a.sum.rain].filter(Boolean).join(', ')) + '.' + (a.tips.length ? ' ' + esc(a.tips.map((r) => r.text).join(' ')) : '') + '</span></li>').join('') + '</ul></div>';
+  return '<div class="hwear hwaway"><span class="wlab">Where everyone else is</span><ul>' + rows.map((a) => '<li><span class="hdots">' + a.ms.map(face).join('') + '</span><span><b>' + esc(H.list(a.ms.map((m) => m.name))) + ' in ' + esc(a.w.name) + ':</b> ' + esc([a.sum.now + ' ' + a.sum.label.toLowerCase(), a.sum.high && 'high ' + a.sum.high, a.sum.rain].filter(Boolean).join(', ')) + '.' + (a.tips.length ? ' ' + esc(tipWords(a)) : '') + '</span></li>').join('') + '</ul></div>';
 }
 function wxHTML() {
   const t = homeSet().town;
@@ -1579,7 +1588,7 @@ function briefFacts(me, clashes, due, sugs, look, jCount = 0) {
   const lines = [
     'Today is ' + DOW[d.getDay()] + ' ' + fmtDL(td, true) + '. Tomorrow is ' + DOW[parse(tm).getDay()] + ' ' + fmtDL(tm) + '. ' + (dayType || (we ? 'Weekend.' : '')),
     awayNames.length ? '[' + day(eve ? tm : td) + '] Away from home: ' + H.list(awayNames) + '.' : '',
-    ...awayWeather().filter((a) => a.sum).map((a) => '[' + day(td) + '] Weather where ' + ((n) => H.list(n) + (n.length > 1 || n[0] === 'you' ? ' are' : ' is'))(a.ms.map((m) => (me && m.id === me.id ? 'you' : m.name))) + ' (' + a.w.name + '): ' + [a.sum.now + ' now, ' + a.sum.label.toLowerCase(), a.sum.rain, a.sum.high && 'high ' + a.sum.high].filter(Boolean).join(', ') + '.' + (a.tips.length ? ' What to wear: ' + a.tips.map((r) => r.text).join(' ') : '')),
+    ...awayWeather().filter((a) => a.sum).map((a) => '[' + day(td) + '] Weather where ' + ((n) => H.list(n) + (n.length > 1 || n[0] === 'you' ? ' are' : ' is'))(a.ms.map((m) => (me && m.id === me.id ? 'you' : m.name))) + ' (' + a.w.name + '): ' + [a.sum.now + ' now, ' + a.sum.label.toLowerCase(), a.sum.rain, a.sum.high && 'high ' + a.sum.high].filter(Boolean).join(', ') + '.' + (a.tips.length ? ' What to wear: ' + tipWords(a) : '')),
     wx && !eve ? '[' + day(td) + '] Weather at home' + (homeSet().town ? ' in ' + homeSet().town.name : '') + (me && away.has(me.id) ? ' (you are away, so only useful for the others)' : '') + ': ' + [wx.now + ' now, ' + wx.label.toLowerCase(), wx.rain, wx.high && 'high ' + wx.high].filter(Boolean).join(', ') + '.' : '',
     ...tips.map((r) => '[' + day(H.wearDay(S.wx.data) ? tm : td) + '] What to wear at home: ' + r.ms.map((m) => m.name).join(' and ') + ': ' + r.text),
     ...jf.lines,
@@ -2085,6 +2094,7 @@ const QA = setupQuickAdd({
   S, esc, uid, ymd, parse, fmtD, fmtT, LISTS, put, del, toast, openDlg,
   mem, trips, tripEnd, tripById, recipes, mealName, termsRec, saveBreaks, isGroc, mealId, SLOT_LABEL,
   kindOn: (k) => M.kindOn(k, modsOn()),
+  whereLines, whereSnapshot, restoreWhere, saveWhereMany: async (x) => !!(await saveWhereMany(x)),
   ready: () => S.mode === 'db',
   getToken: async () => { const { data } = await store.sb.auth.getSession(); return data.session?.access_token || ''; },
 });

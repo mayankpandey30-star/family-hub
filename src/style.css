@@ -699,3 +699,14 @@ details.fold>summary{cursor:pointer;font-weight:600;min-height:44px;display:flex
 .hlook .it .btn.lt{order:3;margin:4px 0 0 calc(5.2em + 12px)}
 .hlook .it:has(.brk) .x{order:1}
 .hplan .pl{flex:1}
+/* Where everyone is (Family tab) */
+.wlist{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:4px}
+.wrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.wrow:first-child{border-top:0}
+.wrow .hdots{padding-top:0}
+.wtxt{display:flex;flex-direction:column;min-width:0}
+.wtxt .note{margin:0}
+.wrow .ma{display:flex;gap:10px;align-items:center}
+.whereForm{grid-column:1/-1;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto!important;margin:6px 0 4px!important;align-items:end}
+.wdl{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:2px}
+@media (max-width:640px){.whereForm{grid-template-columns:1fr 1fr!important}.whereForm>:first-child{grid-column:1/-1}.whereForm .btn{grid-column:1/-1}}
