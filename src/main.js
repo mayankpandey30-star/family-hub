@@ -384,7 +384,7 @@ function vTodos() {
     (cat.startsWith('proj:') && projById(cat.slice(5)) ? '<p class="note"><a href="#project-' + esc(cat.slice(5)) + '">Open the project</a></p>' : '') + (curTrip ? '<p class="note">' + esc(fmtD(curTrip.date)) + (tripEnd(curTrip) !== curTrip.date ? ' to ' + esc(fmtD(tripEnd(curTrip))) : '') + ' · <a href="#trips">Trip plan</a></p>' : '') +
     '<div class="tgroups">' + (body || '<div class="panel"><p class="empty">' + (cat ? 'Nothing in this category yet.' : 'Nothing to do. Add a to-do above.') + '</p></div>') + '</div>' +
     // Suggestions come after the family's own list, so the list is what you see first (REV-68).
-    (cat ? '' : sugPanel(sugFor(null), { limit: 3 }));
+    (cat ? '' : sugPanel(sugFor(null).filter((s) => s.kind !== 'events'), { limit: 3 }));
 }
 /* ---------- links between modules ---------- */
 // Each link shows only when both of its modules are on, and the data stays in the module that owns it.
@@ -730,6 +730,11 @@ const sugFor = (kind) => suggestions().filter((s) => (!kind || s.kind === kind) 
 const cap1 = (x) => (x ? String(x).charAt(0).toUpperCase() + String(x).slice(1) : '');
 function sugRow(s) {
   const td = ymd(new Date());
+  if (s.src === 'mail' && s.kind === 'events') {
+    const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
+    return '<li class="it sug"><span class="tx">' + esc(s.text) + '<span class="sn">Not in your diary yet: ' + esc(fmtD(s.date)) + (s.time ? ', ' + esc(fmtT(s.time)) : '') + ' · from the email ' + from + '</span></span>' +
+      '<button class="btn small" data-sugadd="' + esc(s.key) + '">Add to diary</button><button class="x" data-sugno="' + esc(s.key) + '" aria-label="Not needed" title="Not needed">×</button></li>';
+  }
   if (s.src === 'mail') {
     const due = !s.date ? 'No date' : (s.late ? 'Was due ' + fmtD(s.date) + ', so do it today' : s.date === td ? 'Do it today' : 'Do it by ' + fmtD(s.date)) + (s.time ? ', ' + fmtT(s.time) : '');
     const from = s.url ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.why) + '</a>' : esc(s.why);
@@ -758,6 +763,12 @@ function markSuggestions(keys, on) {
 }
 function addSuggestion(key) {
   const s = suggestions().find((x) => x.key === key); if (!s) return;
+  if (s.kind === 'events') { // an appointment from an email goes in the diary, not on the to-do list
+    const ev = { id: uid(), title: s.text, date: s.date, time: s.time || '', end: '', who: s.who || [], repeat: 'none', notes: 'From the email “' + s.why + '”.' };
+    put('events', ev); markSuggestions([key], true);
+    toast('In the diary: ' + s.text + ', ' + fmtD(s.date) + (s.time ? ' ' + fmtT(s.time) : ''), () => { del('events', ev.id, true); markSuggestions([key], false); });
+    return;
+  }
   const base = { id: uid(), text: s.text, who: s.who, done: false, sug: s.key, ...(s.trip ? { trip: s.trip } : {}) };
   put('todos', { ...base, list: s.list || (s.trip ? 'Trip' : 'Home'), due: s.date, time: s.time || '', created: Date.now() });
   markSuggestions([key], true);
@@ -817,7 +828,7 @@ async function scanMailJobs() {
       read.push(...(j.read || []));
       const info = Object.fromEntries(part.map((m) => [m.id, m]));
       const by = new Map();
-      for (const x of j.jobs || []) { if (!by.has(x.email)) by.set(x.email, []); if (by.get(x.email).length < 3) by.get(x.email).push({ text: x.text, date: x.date, time: x.time, trip: x.trip }); }
+      for (const x of j.jobs || []) { if (!by.has(x.email)) by.set(x.email, []); if (by.get(x.email).length < 3) by.get(x.email).push({ kind: x.kind || 'todo', text: x.text, date: x.date, time: x.time, trip: x.trip }); }
       for (const [k, list] of by) found.push({ k, d: info[k]?.at ? ymd(new Date(info[k].at)) : td, subj: String(info[k]?.subject || '').slice(0, 120), url: info[k]?.url || '', s: list });
     }
   } catch (e) { stopped = true; } finally {
@@ -1791,7 +1802,7 @@ function poolHTML(items) {
 // The top of a module's tab: what isn't sorted yet in that module (REV-69).
 function notSortedHTML(mod) {
   if (S.mode === 'loading') return '';
-  const l = needsPool(meMember()).list.filter((x) => x.mod === mod); if (!l.length) return '';
+  const l = needsPool(meMember()).list.filter((x) => x.mod === mod && !isTask(x)); if (!l.length) return '';
   return '<div class="notsorted"><div class="sechead"><h2>Not sorted yet</h2><span class="meta">' + l.length + '</span></div>' + poolHTML(l.slice(0, 5)) + (l.length > 5 ? '<p class="note">' + (l.length - 5) + ' more on Home.</p>' : '') + '</div>';
 }
 // Coming up: the next week, the next trip, projects and later dates, in date order, one line each.
@@ -1818,18 +1829,29 @@ function comingUp(ctx, clashes, look) {
   return rows.length ? '<section class="sec panel hlook hup"><ul class="items">' + shown.map((x) => x.key ? lookRow(x) : '<li class="it"><span class="hwhen">' + esc(x.when) + '</span><a class="tx" href="' + esc(x.href) + '">' + esc(x.title) + (x.sub ? '<span class="sn">' + esc(x.sub) + '</span>' : '') + '</a></li>').join('') + '</ul>' +
     (rows.length > 8 ? '<button class="linkish" data-upall="1">' + (S.upAll ? 'Show fewer' : 'Show ' + (rows.length - 8) + ' more') + '</button>' : '') + '</section>' : '<section class="sec panel"><p class="empty">Nothing coming up in the next week.</p></section>';
 }
+const isTask = (x) => !!x.todo || (!!x.sug && x.sug.kind !== 'events');
+// To do on Home: overdue and due to-dos, then suggested ones, ranked as in the pool; the rest on To-dos.
+function tasksHTML(tasks) {
+  if (!tasks.length) return '';
+  const shown = tasks.slice(0, 4), rest = tasks.length - shown.length;
+  return '<div class="sechead"><h2>To do</h2><a class="linkish" href="#todos">' + (rest > 0 ? rest + ' more' : 'All to-dos') + '</a></div>' +
+    '<section class="sec panel hlook htasks"><ul class="items">' + shown.map((x) => x.row()).join('') + '</ul></section>';
+}
 function homeHTML() {
   ensureWeather();
   const now = new Date(), d = todayStart(), td = ymd(d), me = meMember(), ctx = homeCtx();
   const hello = now.getHours() < 12 ? 'Good morning' : now.getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  const pool = needsPool(me), { clashes, jSoon } = pool, list = pool.list;
+  const pool = needsPool(me), { clashes, jSoon } = pool, all = pool.list;
+  // Needs you is for what needs thinking about or deciding; tasks (to-dos and suggested to-dos) have their
+  // own list below it (Mayank 2026-12-19: a to-do is different from something to think about).
+  const list = all.filter((x) => !isTask(x)), tasks = all.filter(isTask);
   // Journeys further off than Needs you still show in Coming up, with their suggestion.
   const later = journeysToPlan(J.PLAN_AHEAD).filter((f) => !jSoon.includes(f)).map((f) => { const { rec } = journeyAdvice(f, me); if (f.back) return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting home from ' + J.airportName(f) + ' after ' + J.backName(f), sub: 'Suggested: ' + recWords(f, rec, me) + '. ' + rec.why }; return { key: jKey(f), when: fmtDL(f.date), sort: f.date, href: '#trips', title: 'Plan getting to ' + J.airportName(f) + (f.to ? ' for the flight to ' + f.to : ''), sub: (f.leave ? 'Leave home by about ' + fmtT(f.leave.time) + '. ' : '') + 'Suggested: ' + (rec.how === 'lift' ? howLabel('lift', rec.by) : J.HOW[rec.how].label.toLowerCase()) + '. ' + rec.why }; });
   const look = later.concat(pool.look).sort((a, b) => a.sort.localeCompare(b.sort));
-  const due = list.filter((x) => x.todo).map((x) => x.todo), sugs = list.filter((x) => x.sug).map((x) => x.sug);
+  const due = all.filter((x) => x.todo).map((x) => x.todo), sugs = all.filter((x) => x.sug).map((x) => x.sug);
   const f = briefFacts(me, clashes, due, sugs, look.slice(0, 6), jSoon.length);
-  f.lines.push(...needFacts(list, me));
-  f.needs = list.length;
+  f.lines.push(...needFacts(all, me));
+  f.needs = all.length;
   const saved = me && briefRec().b?.[me.id]; const ai = saved && saved.d === td && saved.v === BRIEF_V && saved.slot === briefSlot();
   setTimeout(() => { if (S.view === 'home') maybeBrief(me, f); }, 1500);
   // In the evening, once today's plans are over, Today turns into Tomorrow.
@@ -1846,6 +1868,7 @@ function homeHTML() {
     '<div class="grid2"><div>' +
     '<div class="sechead"><h2>Needs you</h2>' + (list.length ? '<span class="meta">' + (rest > 0 ? top.length + ' of ' + list.length : list.length) + '</span>' : '') + '</div>' +
       (list.length ? poolHTML(top) + (rest > 0 ? '<button class="linkish hmore" data-needsall="1">' + rest + ' more' + (moreTxt ? ': ' + esc(moreTxt) + (rest > 2 ? '…' : '') : '') + '</button>' : S.needsAll && list.length > 3 ? '<button class="linkish hmore" data-needsall="1">Show fewer</button>' : '') : '<div class="sec panel"><p class="empty">Nothing needs you right now.</p></div>') +
+    tasksHTML(tasks) +
     '<section class="sec panel htoday"><div class="sechead"><h2>' + (showTm ? 'Tomorrow' : 'Today') + '</h2><a class="btn small ghost" href="#today" style="text-decoration:none;display:inline-flex;align-items:center">Diary</a></div>' + calNote() +
       (dayEvs.length ? '<ul class="sched">' + dayEvs.map((e) => evRow(e, day, now)).join('') + '</ul>' : '<p class="empty">Nothing in the diary ' + (showTm ? 'tomorrow' : 'today') + '.</p>') +
       '<div class="htiles">' + (modOn('meals') ? '<a href="#meals" class="tdin"><span class="meta">' + svgI('<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 21V3c-2 1-3 3.5-3 7 0 2 1 3 3 3"/>', 15) + 'Dinner</span><b>' + esc(dinner || (awayTrip(dk) ? 'Away' : 'Not planned')) + '</b></a>' : '') + '<a href="#todos" class="tdue"><span class="meta">' + svgI('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>', 15) + 'Due ' + (showTm ? 'by tomorrow' : 'today') + '</span><b>' + (dueN ? dueN + (dueN === 1 ? ' to-do' : ' to-dos') : 'Nothing') + '</b></a></div></section>' +
